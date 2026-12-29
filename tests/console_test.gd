@@ -57,7 +57,7 @@ func _up_and_down(kind: String) -> void:
 		if top < 0 and bar._down == 0.0:
 			top = t
 		if seat.vehicle == null or seat.vehicle.rising > 0.0:
-			lit_early += int(bar.radar.modulate.a > 0.0 or bar._shown["fuel"] > 0.0 or bar._beacon.state != "off")
+			lit_early += int(bar.radar.modulate.a > 0.0 or bar._shown["fuel"] > 0.0 or bar._plates.beacon != "off")
 	_check(absi(from - LAUNCH[kind]) <= 3, "%s: the dashboard starts up with the lift (tick %d)" % [kind, from])
 	_check(absi(top - from - 68) <= 2, "%s: and takes 69 ticks to the top (%d)" % [kind, top - from])
 	_check(lit_early <= 1, "%s: dark and empty until it is up (%d ticks lit)" % [kind, lit_early])
@@ -66,6 +66,7 @@ func _up_and_down(kind: String) -> void:
 	_check(bar.radar.modulate.a == 1.0 and absf(bar._shown["fuel"] - 0.6 * 20.0 / px) < 0.06, "%s: then the radar is on and the fuel fills 0.6 px a tick (%.2f)" % [kind, bar._shown["fuel"]])
 	await _ticks(80)
 	_check(absf(bar._shown["fuel"] - seat.vehicle.fuel / seat.vehicle.max_fuel) < 0.01 and bar._shown["ammo"] == 1.0, "%s: to the vehicle's own levels" % kind)
+	_dashboard(kind, bar)
 
 	game._enter_pool(seat, "")
 	await _ticks(2)
@@ -77,6 +78,21 @@ func _up_and_down(kind: String) -> void:
 	_check(absi(down - 50) <= 3, "%s: out of sight in 50 ticks (%d)" % [kind, down])
 	game.queue_free()
 	await process_frame
+
+
+## The vehicle's own dashboard, all of it inside the bay: a gauge for each thing it carries, and the radar on all but the
+## jeep, which has its grenades on the rack instead of a gauge.
+func _dashboard(kind: String, bar: BottomBar) -> void:
+	var dash := bar._plates
+	var gauges: Array = {"tank": ["fuel", "ammo"], "jeep": ["fuel"], "asv": ["ammo", "fuel", "ammo2"], "helicopter": ["fuel", "ammo", "ammo2"]}[kind]
+	_check(dash.kind == kind and Dashboard.GAUGES[kind].keys() == gauges, "%s: its own dashboard, gauges %s" % [kind, gauges])
+	_check(bar.radar.visible == (kind != "jeep") and (kind != "jeep" or dash.grenades == 16), "%s: radar, or grenades on the rack" % kind)
+	var bay := Rect2(Vector2.ZERO, dash.size)
+	for key: String in gauges:
+		var r := dash._wide(Dashboard.GAUGES[kind][key])
+		_check(bay.encloses(Rect2(r.position * dash._k(), r.size * dash._k())), "%s: the %s gauge is in the bay" % [kind, key])
+		_check(absf(dash._fill(key) - r.size.x * dash._k() * dash.levels[key]) <= 1.0, "%s: the %s gauge is filled to its level" % [kind, key])
+	_check(not bar.radar.visible or bay.encloses(Rect2(bar.radar.position, bar.radar.size)), "%s: the radar is in the bay" % kind)
 
 
 func _ticks(n: int) -> void:

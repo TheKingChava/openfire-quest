@@ -6,7 +6,7 @@ class_name PoolScreen
 extends Control
 
 ## The design's height; everything below is in these units, scaled to the bay.
-const DESIGN := Vector2(242, 46)
+const DESIGN := Vector2(146, 46)
 const GLASS := Color("1b1c3c")
 const GRID := Color("3c4068")
 const DIGIT := Color("e0141c")
@@ -75,8 +75,8 @@ func _at(x: float, y: float) -> Vector2:
 func _place_icons() -> void:
 	var k := _unit()
 	for i in _icons.size():
-		_icons[i].position = _at(14 + i * 64, 26)
-		_icons[i].size = Vector2(26, 15) * k
+		_icons[i].position = _at(4 + i * 46, 27)
+		_icons[i].size = Vector2(17, 14) * k
 	queue_redraw()
 
 
@@ -108,10 +108,10 @@ func _draw() -> void:
 		BottomBar.bolt(self, c * k, 1.8 * k)
 	var tex := VehicleIcons.texture(kind)
 	if tex:
-		draw_texture_rect(tex, Rect2(_at(17, 4), Vector2(20, 20) * k), false)
-	_number(left, 44, 7, k)
+		draw_texture_rect(tex, Rect2(_at(8, 4), Vector2(20, 20) * k), false)
+	_number(left, 35, 7, k)
 	for i in ammo.size():
-		_number(ammo[i][1], 42 + i * 64, 28, k)
+		_number(ammo[i][1], 22 + i * 46, 28, k)
 	_gamepad(k)
 
 
@@ -133,11 +133,11 @@ func _number(n: int, x: float, y: float, k: float) -> void:
 
 ## The gamepad: the cross to choose with, and its red and blue buttons wired to the arrow and the globe.
 func _gamepad(k: float) -> void:
-	var cross := _at(170, 13)
-	var buttons := _at(212, 13)
-	var red := _at(208, 14)
-	var blue := _at(217, 14)
-	draw_rect(Rect2(_at(170, 7), Vector2(42, 10) * k), PAD.darkened(0.25))
+	var cross := _at(90, 13)
+	var buttons := _at(127, 13)
+	var red := _at(123, 14)
+	var blue := _at(132, 14)
+	draw_rect(Rect2(_at(90, 7), Vector2(37, 10) * k), PAD.darkened(0.25))
 	for c: Vector2 in [cross, buttons]:
 		draw_circle(c, 10.6 * k, BottomBar.OUTLINE)
 		draw_circle(c, 10.0 * k, PAD)
@@ -146,8 +146,8 @@ func _gamepad(k: float) -> void:
 		draw_rect(Rect2(cross - arm * 0.5 * k - Vector2.ONE * 0.6 * k, (arm + Vector2.ONE * 1.2) * k), BottomBar.OUTLINE)
 	for arm: Vector2 in [Vector2(13, 4.4), Vector2(4.4, 13)]:
 		draw_rect(Rect2(cross - arm * 0.5 * k, arm * k), PAD.lightened(0.32))
-	var go := Rect2(_at(182, 26), Vector2(17, 16) * k)
-	var globe := Rect2(_at(209, 26), Vector2(17, 16) * k)
+	var go := Rect2(_at(100, 25), Vector2(17, 16) * k)
+	var globe := Rect2(_at(121, 25), Vector2(17, 16) * k)
 	draw_line(red, Vector2(go.get_center().x, go.position.y), WIRE, maxf(1.0, 0.8 * k))
 	draw_line(blue, Vector2(blue.x, globe.position.y), WIRE, maxf(1.0, 0.8 * k))
 	for b: Array in [[red, Color("e8202a")], [blue, Color("2f6bff")]]:
