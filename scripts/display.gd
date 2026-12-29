@@ -12,14 +12,16 @@ const SIZES := [
 ]
 ## 3D resolution as a share of the window (the menus and console stay sharp).
 const SCALES := [0.5, 0.67, 0.75, 0.85, 1.0]
-## Sun shadow softness: the soft shadows' filtering is the biggest share of a frame's GPU time (at 1440p on an M1 Pro,
-## 11.7 ms a frame over land with High, 9.7 with Medium, 9.0 with Low). High is the look the game was made with.
+## The sun's shadows, the biggest share of a frame's GPU time. High is the look the game was made with: an edge is softer
+## the further it falls from what casts it (`spread`, how wide the sun is in degrees), and working that out costs the
+## most. Medium and Low have every edge equally soft instead (`blur`). Low also leaves out the shade in corners
+## (`corners`, ambient occlusion).
 const SHADOWS := ["high", "medium", "low"]
 const SHADOW_NAMES := {"high": "High", "medium": "Medium", "low": "Low"}
-const SHADOW_FILTER := {
-	"high": RenderingServer.SHADOW_QUALITY_SOFT_HIGH,
-	"medium": RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM,
-	"low": RenderingServer.SHADOW_QUALITY_SOFT_LOW,
+const SHADOW_LOOK := {
+	"high": {"filter": RenderingServer.SHADOW_QUALITY_SOFT_HIGH, "spread": 2.5, "blur": 1.5, "corners": true},
+	"medium": {"filter": RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM, "spread": 0.0, "blur": 3.0, "corners": true},
+	"low": {"filter": RenderingServer.SHADOW_QUALITY_SOFT_LOW, "spread": 0.0, "blur": 2.0, "corners": false},
 }
 
 
@@ -107,6 +109,25 @@ static func toggle_fullscreen(root: Window) -> void:
 const SCALED_GROUP := "scaled_3d"
 
 
+## Groups of the suns (a match's, the title's) and the match's environment that follow the shadow setting, also when it
+## changes while they show.
+const SUN_GROUP := "soft_sun"
+const CORNER_GROUP := "corner_shade"
+
+
+## Gives a sun the shadows' edges of the setting, from now on.
+static func soften(sun: DirectionalLight3D) -> void:
+	sun.add_to_group(SUN_GROUP)
+	var look: Dictionary = SHADOW_LOOK[shadows()]
+	sun.light_angular_distance = look["spread"]
+	sun.shadow_blur = look["blur"]
+
+
+## Whether a match's corners are shaded: never in the Original graphics, which show their colours as they are.
+static func corner_shade() -> bool:
+	return SHADOW_LOOK[shadows()]["corners"] and not OriginalArt.in_use()
+
+
 static func scale_3d() -> float:
 	return clampf(render_scale(), 0.25, 1.0)
 
@@ -119,8 +140,12 @@ static func apply(root: Window) -> void:
 	if hold:
 		return
 	root.scaling_3d_scale = scale_3d()
-	RenderingServer.directional_soft_shadow_filter_set_quality(SHADOW_FILTER[shadows()])
+	RenderingServer.directional_soft_shadow_filter_set_quality(SHADOW_LOOK[shadows()]["filter"])
 	if root.is_inside_tree():
+		for sun in root.get_tree().get_nodes_in_group(SUN_GROUP):
+			soften(sun)
+		for env in root.get_tree().get_nodes_in_group(CORNER_GROUP):
+			(env as WorldEnvironment).environment.ssao_enabled = corner_shade()
 		for vp in root.get_tree().get_nodes_in_group(SCALED_GROUP):
 			(vp as Viewport).scaling_3d_scale = scale_3d()
 	if _headless():

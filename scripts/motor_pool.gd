@@ -194,7 +194,9 @@ func _build_scene() -> void:
 	sun.rotation = Vector3(deg_to_rad(-40), deg_to_rad(25), 0)
 	daylight(Scenery.color("pool_sky"), Color.WHITE)
 	sun.shadow_enabled = true
-	sun.light_angular_distance = 2.5  # soft, diffused shadow edges like the reference renders
+	# Soft, diffused shadow edges like the reference renders, at every shadow setting: with Medium's and Low's simpler
+	# edges (`Display.soften`) the shadows down the shaft and along the blocks come out in steps.
+	sun.light_angular_distance = 2.5
 	sun.shadow_blur = 1.5
 	_stage.add_child(sun)
 

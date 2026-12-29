@@ -4,7 +4,7 @@
 ## and with the match paused, every look the player can pick is put on in turn. Nothing the match goes by changes, for a
 ## guest either; every cell shows what it would in a match built in that look; the same look put on again shows the
 ## same picture; nothing of the last look is left; no node is lost; and the match goes on. The Original graphics are
-## among them where the original's files are. Both are picked from the pause menu's CONFIGURE.
+## among them where the original's files are. Both, and the shadows, are picked from the pause menu's CONFIGURE.
 ##   Godot --headless --path . --fixed-fps 60 -s tests/relook_test.gd
 extends "res://tests/test_base.gd"
 
@@ -69,9 +69,10 @@ func _initialize() -> void:
 
 ## The way there is to it: the pause menu's CONFIGURE, the Screen page's Scenery and Graphics rows.
 func _from_the_menu() -> void:
-	var saved := {"scenery": Progress.setting("scenery", Scenery.TROPICAL), OriginalArt.SETTING: Progress.setting(OriginalArt.SETTING, OriginalArt.OPEN_FIRE)}
+	var saved := {"scenery": Progress.setting("scenery", Scenery.TROPICAL), OriginalArt.SETTING: Progress.setting(OriginalArt.SETTING, OriginalArt.OPEN_FIRE), "shadows": Progress.setting("shadows", "high")}
 	Progress.set_setting("scenery", Scenery.TROPICAL)
 	Progress.set_setting(OriginalArt.SETTING, OriginalArt.OPEN_FIRE)
+	Progress.set_setting("shadows", "high")
 	var main: Node = (load("res://scripts/main.gd") as GDScript).new()
 	root.add_child(main)
 	await process_frame
@@ -87,11 +88,15 @@ func _from_the_menu() -> void:
 	var sand := under.terrain._shown(0, 0)
 	_press(main, "scenery:%d" % Scenery.keys().find(Scenery.WINTER))
 	_check(Scenery.in_use() == Scenery.WINTER and under.terrain._shown(0, 0) != sand and under._snow.size() == 2, "another scenery comes to the paused match at once")
+	_shadows(main, under)
 	if OriginalArt.available():
 		_press(main, "graphics:1")
 		await process_frame
 		await process_frame
 		_check(under.terrain._ground != null and Scenery.in_use() == Scenery.TROPICAL and under._snow.is_empty(), "the Original graphics too, in their one scenery")
+		_press(main, "shadows:1")
+		_check(not under._environment.ssao_enabled and not under._sun.shadow_enabled, "which has no shadows to set")
+		_press(main, "shadows:0")
 		_press(main, "graphics:0")
 		await process_frame
 		await process_frame
@@ -109,6 +114,17 @@ func _from_the_menu() -> void:
 	for key: String in saved:
 		Progress.set_setting(key, saved[key])
 	Scenery.use(Scenery.TROPICAL)
+
+
+## The Shadows row reaches the match under the menu at once: only High works out an edge that softens with its distance,
+## and Low leaves the corners unshaded. The motor pool keeps its edges.
+func _shadows(main: Node, under: Game) -> void:
+	for i: int in [1, 2, 0]:
+		_press(main, "shadows:%d" % i)
+		var pick: String = Display.SHADOWS[i]
+		_check((under._sun.light_angular_distance > 0.0) == (pick == "high") and under._sun.shadow_blur > 0.0, "%s shadows: the sun's edges" % pick)
+		_check(under.seats[0].view.pool._sun.light_angular_distance > 0.0, "%s shadows: the motor pool's" % pick)
+		_check(under._environment.ssao_enabled == (pick != "low"), "%s shadows: the shade in corners" % pick)
 
 
 func _press(main: Node, key: String) -> void:

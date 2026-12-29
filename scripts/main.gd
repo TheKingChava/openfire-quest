@@ -645,8 +645,7 @@ func _ensure_backdrop() -> void:
 	sun.light_energy = Scenery.number("sun_energy")
 	sun.light_color = Scenery.color("title_sun")
 	sun.shadow_enabled = true
-	sun.light_angular_distance = 2.5  # soft, diffused shadow edges like the reference renders
-	sun.shadow_blur = 1.5
+	Display.soften(sun)
 	sun.directional_shadow_max_distance = 160.0
 	_backdrop.add_child(sun)
 	_backdrop_cam = Camera3D.new()
@@ -1974,7 +1973,7 @@ func _build_display(v: VBoxContainer) -> void:
 		"Below 100% draws the battlefield smaller and stretches it: for slower machines.")
 	_setting(v, "Shadows", MenuParts.chips(Display.SHADOWS.map(func(s: String) -> String: return Display.SHADOW_NAMES[s]),
 		Display.SHADOWS.find(Display.shadows()), func(i: int) -> void: Display.set_shadows(Display.SHADOWS[i], root), 16, "shadows"),
-		"Medium and Low have softer edges, drawn more simply: for slower machines.")
+		"Medium and Low draw them more simply, Low without the shade in corners: for slower machines.")
 	_setting(v, "Vertical sync", _on_off(Display.vsync(), func(on: bool) -> void: Display.set_vsync(on, root), "vsync"))
 	# The graphics: the original's have one look, so the scenery and the time of day under them are Open Fire's own.
 	var original_art := OriginalArt.wanted()

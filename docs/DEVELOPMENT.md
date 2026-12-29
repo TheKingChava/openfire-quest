@@ -254,8 +254,9 @@ default on the victory screen) returns to the map list with the next unbeaten ma
 - **Measuring.** `--fps` with a direct start (`--mode=solo --map=random:9 --vehicle=tank --fps`) prints the frame
   rate and the slow frames, the GPU and CPU time of each player's view (a match is drawn in those, so the window's own
   viewport says next to nothing), what was drawn and how long the match took to load. Keep the window in front: the
-  system stops drawing one that is covered. At 2560×1440 on an M1 Pro a match view is about 7.9 ms of GPU with High
-  shadows, of which the soft shadows are 3.6 ms (2.0 of that their soft edges), ambient occlusion 1.0 and 2×
+  system stops drawing one that is covered. At 2560×1440 on an M1 Pro a match view is about 8.9 ms of GPU with High
+  shadows, 6.0 with Medium and 4.5 with Low. The soft shadows are 3.8 ms of High's (1.9 of that an edge that softens
+  with its distance, which only High has: `Display.SHADOW_LOOK`), ambient occlusion 1.0 (not in Low) and 2×
   multisampling 0.9; the scripts take 0.5 to 0.9 ms a tick, the biggest shipped maps included. Fewer shadow splits
   save nothing (the cost is the filtering), and one split is slower.
 - **No first-time stalls.** Behind the title screen, `ShaderWarmup` draws every effect, round, wreck and material a
@@ -443,7 +444,7 @@ touches gameplay.
 | `original_import_test.gd` | import lays the files out as the game reads them; art the Original graphics can't be drawn from stays out, and a copy read before there were any looks for it on its disc; a failed import keeps the old copy (`RF_DISC=<copy>`: a real CD too) |
 | `original_art_test.gd`    | the Original graphics: other files are turned down; every address read has its European one; every tile in every stage, every gate opening, the bridges, the hatch, and every vehicle and wreck in all eight team colours has a mesh; so has every picture of a soldier, round, mine, flag, drone, the submarine and each effect, and as many faces fly off a building as its record throws; a fight with all of them shows nothing of Open Fire's and plays the same for a guest; no clouds; a hit is yellow for 10 ticks; a match goes tick for tick as in Open Fire's look, which is back afterwards |
 | `original_pool_test.gd`   | the motor pool in the Original graphics: its pane for any window, the original's dice; every picture there and no hole in the ground; each vehicle in its bay in its team's colour; a launch along the bay's floor, then up with the lift into the dark; an empty bay stays dark; the other look in the middle of a launch shows the other bunker at the same moment, and only one is there |
-| `relook_test.gd`          | another scenery or the Original graphics over a match in the thick of it, paused, from the pause menu too: the match stands as it stood, for a guest too; every cell, gate, lift, vehicle, wreck, round and man is shown as that look has it; nothing of the last one is left, and the match goes on |
+| `relook_test.gd`          | another scenery or the Original graphics over a match in the thick of it, paused, from the pause menu too (and the shadow setting): the match stands as it stood, for a guest too; every cell, gate, lift, vehicle, wreck, round and man is shown as that look has it; nothing of the last one is left, and the match goes on |
 | `hidden_views_test.gd`    | through a match and in both looks, an off-screen view whose panel is hidden is not drawn, and the vehicle-lost screen is while it shows |
 | `launcher_test.gd`        | no files → PLAY greyed; wrong folder; H for help; a copy read → PLAY lit; a Recomp copy or --play goes straight in |
 | `lan_beacon_test.gd`      | an announcement reads as a game (not another game's or version's); a host over localhost is heard, then forgotten |
