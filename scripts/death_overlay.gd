@@ -45,6 +45,8 @@ func setup(p_team: int) -> void:
 	_viewport.own_world_3d = true
 	_viewport.transparent_bg = true
 	_viewport.msaa_3d = Viewport.MSAA_4X
+	# Drawn once, out of sight, so its shaders are built with the match and not at the first loss; then only while it shows.
+	_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 	v.add_child(view)
 	_title = UiTheme.label("", 22, Color(0.95, 0.9, 0.8), 6)
 	_title.add_theme_color_override("font_outline_color", Color.BLACK)

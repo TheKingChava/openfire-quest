@@ -190,6 +190,9 @@ default on the victory screen) returns to the map list with the next unbeaten ma
 - **Sharp 3D in any window.** The canvas is 1280×720 (`canvas_items` stretch). The match views, the motor pool and the
   vehicle-lost screen render through `SharpView`, which sizes its SubViewport in real window pixels, so the 3D is as
   sharp as the 2D at any window size. The 3D resolution setting scales the render on top.
+  Godot goes on drawing a SubViewport whose panel is hidden (`UPDATE_WHEN_PARENT_VISIBLE` means the window, not the
+  panel), so whoever hides one also stops it: the match under the motor pool, the pool of either look over a match, the
+  vehicle-lost screen.
 - **Scenery.** The colours of the land, the sea and the light come from `Scenery` (`scripts/scenery.gd`), one set at a
   time: Tropical is the game as it was made, Winter the same islands under snow. The player picks one in Configure →
   Screen (`--scenery=<key>` for one run); the title backdrop or a match under way takes it at once. The ground's
@@ -441,6 +444,7 @@ touches gameplay.
 | `original_art_test.gd`    | the Original graphics: other files are turned down; every address read has its European one; every tile in every stage, every gate opening, the bridges, the hatch, and every vehicle and wreck in all eight team colours has a mesh; so has every picture of a soldier, round, mine, flag, drone, the submarine and each effect, and as many faces fly off a building as its record throws; a fight with all of them shows nothing of Open Fire's and plays the same for a guest; no clouds; a hit is yellow for 10 ticks; a match goes tick for tick as in Open Fire's look, which is back afterwards |
 | `original_pool_test.gd`   | the motor pool in the Original graphics: its pane for any window, the original's dice; every picture there and no hole in the ground; each vehicle in its bay in its team's colour; a launch along the bay's floor, then up with the lift into the dark; an empty bay stays dark; the other look in the middle of a launch shows the other bunker at the same moment, and only one is there |
 | `relook_test.gd`          | another scenery or the Original graphics over a match in the thick of it, paused, from the pause menu too: the match stands as it stood, for a guest too; every cell, gate, lift, vehicle, wreck, round and man is shown as that look has it; nothing of the last one is left, and the match goes on |
+| `hidden_views_test.gd`    | through a match and in both looks, an off-screen view whose panel is hidden is not drawn, and the vehicle-lost screen is while it shows |
 | `launcher_test.gd`        | no files → PLAY greyed; wrong folder; H for help; a copy read → PLAY lit; a Recomp copy or --play goes straight in |
 | `lan_beacon_test.gd`      | an announcement reads as a game (not another game's or version's); a host over localhost is heard, then forgotten |
 | `webrtc_test.gd`          | the WebRTC extension is there, and two peers in one process link and swap a message each way               |

@@ -93,7 +93,7 @@ func setup(slot: int, team: int, solo: bool) -> void:
 	_pictures[LAMPLIGHT] = ImageTexture.create_from_image(OriginalArt.light_picture(LAMPLIGHT))
 	_viewport = SubViewport.new()
 	_viewport.disable_3d = true
-	_viewport.render_target_update_mode = SubViewport.UPDATE_WHEN_PARENT_VISIBLE
+	render(false)
 	add_child(_viewport)
 	_behind = _layer(_draw_behind)
 	_light = _layer(_draw_light)
@@ -101,6 +101,11 @@ func setup(slot: int, team: int, solo: bool) -> void:
 	var add := CanvasItemMaterial.new()
 	add.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
 	_light.material = add
+
+
+## Whether it is drawn at all: only while it shows (`MotorPool`).
+func render(on: bool) -> void:
+	_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS if on else SubViewport.UPDATE_DISABLED
 
 
 func _layer(drawing: Callable) -> Control:

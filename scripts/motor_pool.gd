@@ -153,9 +153,11 @@ func _build_cut() -> void:
 	_render()
 
 
-## The 3D cut is drawn only while the pool shows and is Open Fire's.
+## Either cut is drawn only while the pool shows, and Open Fire's only in its own look.
 func _render() -> void:
 	_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS if visible and _original == null else SubViewport.UPDATE_DISABLED
+	if _original:
+		_original.render(visible)
 
 
 ## The light from above: the sky's colour and the hour's shade (`Daylight`; white by day). The sun over the pool
