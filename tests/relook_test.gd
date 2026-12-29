@@ -302,6 +302,7 @@ func _nothing_else(look: String) -> void:
 	var v := game.seats[0].vehicle
 	_check((v._original != null) == (look == "original") and v._damage_level == (0 if look == "original" else 2), "%s: the tank is its own, and as battered" % look)
 	_check((game.get_node_or_null("Sky") == null) == (look == "original") and game.track_marks.visible == (look != "original"), "%s: clouds and tracks only in Open Fire's" % look)
+	_check(game._sun.shadow_enabled == (look != "original"), "%s: the sun works out shadows only where there are any" % look)
 
 
 ## What is drawn, part by part: the box of every mesh in sight and where it is, but for what sways by the clock or lies as

@@ -474,20 +474,21 @@ func _build_environment() -> void:
 	var sun := DirectionalLight3D.new()
 	_sun = sun
 	_light()
-	sun.shadow_enabled = true
 	sun.light_angular_distance = 2.5  # soft, diffused shadow edges like the reference renders
 	sun.shadow_blur = 1.5
 	sun.directional_shadow_max_distance = 120.0
 	add_child(sun)
 
 
-## The scenery's own light. The Original graphics show their colours as they are: no film look, no darkened corners.
+## The scenery's own light. The Original graphics show their colours as they are: no film look, no darkened corners, and
+## no shadows but the original's own pictures of them, so the sun needn't work any out.
 func _light() -> void:
 	_environment.background_color = Scenery.color("sky")
 	_environment.ambient_light_color = Scenery.color("ambient")
 	_environment.ambient_light_energy = Scenery.number("ambient_energy")
 	_environment.tonemap_mode = Environment.TONE_MAPPER_LINEAR if OriginalArt.in_use() else Environment.TONE_MAPPER_FILMIC
 	_environment.ssao_enabled = not OriginalArt.in_use()
+	_sun.shadow_enabled = not OriginalArt.in_use()
 	_sun.rotation = Vector3(deg_to_rad(Scenery.number("sun_pitch")), deg_to_rad(Daylight.NOON_YAW), 0)
 	_sun.light_energy = Scenery.number("sun_energy")
 	_sun.light_color = Scenery.color("sun")

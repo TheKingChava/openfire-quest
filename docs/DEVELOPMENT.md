@@ -213,7 +213,8 @@ default on the victory screen) returns to the map list with the next unbeaten ma
     the vehicle models. `TerrainView`, `Vehicle` and `Models` ask `OriginalArt.in_use()`.
   - Pixels stay palette entries up to the shader (`shaders/original_palette.gdshaderinc`), so the six team colours the
     original doesn't have are its green pictures with the green ramp repainted. Nothing is lit, and shadows are the
-    original's own pictures.
+    original's own pictures, so the sun's are off (`Game._light`): something new that is drawn there needs a picture of
+    its shadow.
   - The original draws back to front without a depth buffer. Here each part and face of a shape counts as a little
     nearer the camera than the one before it (UV2.x), so what lies flat on another face comes out on top.
   - `OriginalSprites` has what is little more than a picture (soldiers, rounds, mines, the flag, drones, the submarine),
