@@ -13,6 +13,9 @@ extends SubViewport
 const SPOT := Vector3(3000, 0, 3000)
 ## Once a session is enough: the pipelines stay built (and Godot caches them on disk for the next start).
 static var done := false
+## Whether what the Original graphics are drawn with was among it: they were picked by then. Picked later, a match builds
+## them (`Game._prepare_models`).
+static var original_done := false
 const SECONDS := 3.0
 
 var _fx := Fx.new()
@@ -68,6 +71,7 @@ func _ready() -> void:
 	add_child(marks)
 	marks.stamp(SPOT.x, -SPOT.z, 0.0, 0.6, 0.3, 1.0)
 	if OriginalArt.prepare():
+		original_done = true
 		_place(OriginalVehicle.build("tank", 0), Vector3(-6, 0, 0))  # its shadow too
 		var light := MeshInstance3D.new()
 		light.mesh = OriginalArt.pad_light()

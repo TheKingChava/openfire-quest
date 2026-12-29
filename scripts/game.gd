@@ -118,8 +118,11 @@ var world := MapWorld.new()
 var terrain := TerrainView.new()
 ## The day-night cycle, when the player has it on (`set_daylight`): null in plain daylight.
 var daylight: Daylight
+## The second of the day at which the Original graphics put the cycle out, for when it comes back (`relook`).
+var _hour := 0.0
 var _sun: DirectionalLight3D
 var _environment: Environment
+var _snow: Array[Snowfall] = []
 var fx := Fx.new()
 var projectiles := Projectiles.new()
 var turrets := Turrets.new()
@@ -218,19 +221,8 @@ func start(entry: Dictionary, p_mode: int = Mode.SOLO) -> bool:
 	add_child(terrain)
 	terrain.build(world)
 	terrain.gate_shut.connect(func(at: Vector3) -> void: audio.play("GATECLOSE", at))  # on every peer, as the gates
-	if not OriginalArt.in_use():  # the original has no clouds or gulls
-		var sky := SkyLife.new()
-		sky.name = "Sky"
-		add_child(sky)
-		sky.build(world)
-	fx.name = "Fx"
-	add_child(fx)
-	# Debris landings (`sub_428A30`) run on every peer, so their sounds play locally.
-	fx.surface_at = func(at: Vector3) -> String:
-		if world.water_level(at.x, -at.z) > 0:
-			return "water"
-		return "concrete" if world.surface(at.x, -at.z) in ["road", "bridge"] else "ground"
-	fx.sfx.connect(func(n: String, at: Vector3) -> void: audio.play(n, at))
+	_build_sky()
+	_add_fx()
 	projectiles.name = "Projectiles"
 	projectiles.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_ON  # moves in the physics tick
 	add_child(projectiles)
@@ -262,8 +254,6 @@ func start(entry: Dictionary, p_mode: int = Mode.SOLO) -> bool:
 	ceasefire_left = ceasefire_sec if mode != Mode.SOLO else 0.0
 	projectiles.truce = in_ceasefire()
 	turrets.truce = in_ceasefire()
-	if mode == Mode.HOST:
-		fx.played.connect(func(kind: String, at: Vector3, s: float) -> void: _to_client("net_fx", [kind, at, s]))
 	if mode == Mode.CLIENT:
 		projectiles.remote = true
 		turrets.remote = true
@@ -305,23 +295,11 @@ func start(entry: Dictionary, p_mode: int = Mode.SOLO) -> bool:
 
 	_build_views()
 	set_daylight(Daylight.wanted())
-	if Scenery.number("snowfall") > 0.0:
-		var watching: Array = seats.filter(func(s: Seat) -> bool: return s.view != null)
-		for i in watching.size():
-			add_child(Snowfall.over(watching[i].view.camera, i, watching.size()))
+	_build_snow()
 	if mode == Mode.VS_CPU:
 		seats[1].ai = AiPlayer.new(self, seats[1], ai_difficulty)
 		seats[1].ai.prepare()
-	# What a first deploy, hit or mine would otherwise make in the middle of play: each side's vehicle models and the
-	# materials they show.
-	for seat in seats:
-		for kind in KINDS:
-			if OriginalArt.in_use():
-				Models.vehicle(kind, seat.team).free()
-			else:
-				Models.vehicle_scene(kind, seat.team)
-	Vehicle.prepare_materials()
-	Projectiles.prepare_materials()
+	_prepare_models()
 	_match_time = 0.0
 	Achievements.begin_match()  # the end screen shows what unlocks from here on
 	if mode != Mode.CLIENT:
@@ -361,6 +339,102 @@ func start(entry: Dictionary, p_mode: int = Mode.SOLO) -> bool:
 	return true
 
 
+## What a first deploy, hit or mine would otherwise make in the middle of play: each side's vehicle models, the materials
+## they show, and the Original graphics' shaders if they were picked after the title built the rest (`ShaderWarmup`).
+func _prepare_models() -> void:
+	for seat in seats:
+		for kind in KINDS:
+			if OriginalArt.in_use():
+				Models.vehicle(kind, seat.team).free()
+			else:
+				Models.vehicle_scene(kind, seat.team)
+	Vehicle.prepare_materials()
+	Projectiles.prepare_materials()
+	if OriginalArt.in_use() and not ShaderWarmup.original_done and DisplayServer.get_name() != "headless":
+		var warmup := ShaderWarmup.new()
+		warmup.process_mode = Node.PROCESS_MODE_ALWAYS  # behind the pause menu too
+		add_child(warmup)
+
+
+# ── the look ──────────────────────────────────────────────────────────────────
+
+
+## Draws the match again in the look that is in use now (`OriginalArt.use`, `Scenery.use`), just as it stands: the
+## player's own (Configure → Screen), so it can change while the match is paused, or online while it goes on. Everything
+## that draws makes its nodes anew from what it is; nothing the match goes by changes. What only shows and would pass
+## anyway (explosions, smoke, flying debris, splats, tracks) is gone.
+func relook() -> void:
+	var at := fx.get_index()
+	fx.free()
+	fx = Fx.new()
+	_add_fx()
+	move_child(fx, at)
+	_light()
+	_build_sky()
+	_build_snow()
+	terrain.relook()
+	projectiles.relook(fx)
+	turrets.relook()
+	troops.relook()
+	hazards.relook(fx)
+	for c in get_children():
+		if c is Vehicle and not c.is_queued_for_deletion():
+			(c as Vehicle).relook()
+	for team in 2:
+		_remake_flag(team)
+	_place_flag_nodes()
+	track_marks.relook()
+	for seat in seats:
+		if seat.view:
+			seat.view.pool.relook()
+	if daylight:
+		_hour = daylight.clock
+	set_daylight(Daylight.wanted())  # none in the Original graphics
+	if daylight:
+		if Daylight.held < 0.0:
+			daylight.clock = _hour
+		daylight.relight()
+	_prepare_models()
+
+
+func _add_fx() -> void:
+	fx.name = "Fx"
+	add_child(fx)
+	# Debris landings (`sub_428A30`) run on every peer, so their sounds play locally.
+	fx.surface_at = func(at: Vector3) -> String:
+		if world.water_level(at.x, -at.z) > 0:
+			return "water"
+		return "concrete" if world.surface(at.x, -at.z) in ["road", "bridge"] else "ground"
+	fx.sfx.connect(func(n: String, at: Vector3) -> void: audio.play(n, at))
+	if mode == Mode.HOST:
+		fx.played.connect(func(kind: String, at: Vector3, s: float) -> void: _to_client("net_fx", [kind, at, s]))
+
+
+## Clouds and gulls over the map; the original has none.
+func _build_sky() -> void:
+	var there := get_node_or_null("Sky")
+	if there and OriginalArt.in_use():
+		there.free()
+	elif there == null and not OriginalArt.in_use():
+		var sky := SkyLife.new()
+		sky.name = "Sky"
+		add_child(sky)
+		sky.build(world)
+
+
+## Snow in front of each camera, in a scenery where it falls.
+func _build_snow() -> void:
+	for snow in _snow:
+		snow.free()
+	_snow.clear()
+	if Scenery.number("snowfall") <= 0.0:
+		return
+	var watching: Array = seats.filter(func(s: Seat) -> bool: return s.view != null)
+	for i in watching.size():
+		_snow.append(Snowfall.over(watching[i].view.camera, i, watching.size()))
+		add_child(_snow[i])
+
+
 func _build_views() -> void:
 	var row := HBoxContainer.new()
 	row.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -391,30 +465,32 @@ func _build_environment() -> void:
 	var env := WorldEnvironment.new()
 	var e := Environment.new()
 	e.background_mode = Environment.BG_COLOR
-	e.background_color = Scenery.color("sky")
 	e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	e.ambient_light_color = Scenery.color("ambient")
-	e.ambient_light_energy = Scenery.number("ambient_energy")
-	e.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	e.ssao_enabled = true
 	e.ssao_radius = 1.5
 	e.ssao_intensity = 1.2
-	if OriginalArt.in_use():  # its colours as they are: no film look, no darkened corners
-		e.tonemap_mode = Environment.TONE_MAPPER_LINEAR
-		e.ssao_enabled = false
 	env.environment = e
 	_environment = e
 	add_child(env)
 	var sun := DirectionalLight3D.new()
 	_sun = sun
-	sun.rotation = Vector3(deg_to_rad(Scenery.number("sun_pitch")), deg_to_rad(Daylight.NOON_YAW), 0)
-	sun.light_energy = Scenery.number("sun_energy")
-	sun.light_color = Scenery.color("sun")
+	_light()
 	sun.shadow_enabled = true
 	sun.light_angular_distance = 2.5  # soft, diffused shadow edges like the reference renders
 	sun.shadow_blur = 1.5
 	sun.directional_shadow_max_distance = 120.0
 	add_child(sun)
+
+
+## The scenery's own light. The Original graphics show their colours as they are: no film look, no darkened corners.
+func _light() -> void:
+	_environment.background_color = Scenery.color("sky")
+	_environment.ambient_light_color = Scenery.color("ambient")
+	_environment.ambient_light_energy = Scenery.number("ambient_energy")
+	_environment.tonemap_mode = Environment.TONE_MAPPER_LINEAR if OriginalArt.in_use() else Environment.TONE_MAPPER_FILMIC
+	_environment.ssao_enabled = not OriginalArt.in_use()
+	_sun.rotation = Vector3(deg_to_rad(Scenery.number("sun_pitch")), deg_to_rad(Daylight.NOON_YAW), 0)
+	_sun.light_energy = Scenery.number("sun_energy")
+	_sun.light_color = Scenery.color("sun")
 
 
 ## Turns the day-night cycle (`Daylight`) on or off for this match: on, from the morning; off, back in the
@@ -1388,6 +1464,25 @@ func _make_flag(team: int) -> Node3D:
 		parent.add_child(seg)
 		parent = seg
 	return n
+
+
+## A flag in the look that is in use now, where it was (`relook`).
+func _remake_flag(team: int) -> void:
+	var flag := flags[team]
+	var old := flag["node"] as Node3D
+	var node := _make_flag(team)
+	node.position = old.position
+	# The original's picture lies along +z, Open Fire's cloth along +x.
+	node.rotation.y = old.rotation.y + PI / 2 * (int(node is MeshInstance3D) - int(old is MeshInstance3D))
+	for part in FLAG_PARTS:
+		flag.erase(part)
+	old.free()
+	add_child(node)
+	flag["node"] = node
+
+
+## What a flag's model is made of, by name.
+const FLAG_PARTS := ["Pole", "Foot", "Cloth"]
 
 
 ## A part of a flag's model by name, looked up once and kept in the flag's record (not sent online: `_snapshot`).

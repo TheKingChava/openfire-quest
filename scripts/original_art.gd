@@ -151,7 +151,7 @@ static var _cache := {}
 # ── the setting ───────────────────────────────────────────────────────────────
 
 
-## Whether the next match is to be drawn in the Original graphics: picked, and the files for them are here.
+## Whether a match is to be drawn in the Original graphics: picked, and the files for them are here.
 static func wanted() -> bool:
 	return picked() and available()
 

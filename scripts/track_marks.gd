@@ -37,6 +37,12 @@ func _ready() -> void:
 	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 
+## The scenery's ink that is in use now; none show in the Original graphics (`Game.relook`).
+func relook() -> void:
+	_ink = Scenery.color("track")
+	visible = not OriginalArt.in_use()
+
+
 ## One pair of marks (left and right wheel or track) at world (x, z) for heading `yaw`.
 func stamp(x: float, z: float, yaw: float, half_track: float, width: float, length: float) -> void:
 	var b := Basis(Vector3.UP, -yaw).scaled(Vector3(width, 1, length))

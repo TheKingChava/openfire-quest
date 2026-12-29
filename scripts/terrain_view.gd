@@ -102,12 +102,51 @@ static func ground_material() -> ShaderMaterial:
 func build(w: MapWorld) -> void:
 	world = w
 	_n = MapWorld.COLS * SUBS_PER_TILE
-	_repaint = Scenery.repaints_ground()
 	_compute_subcells()
+	_lay()
+	world.cell_changed.connect(_refresh_cell)
+
+
+## Lays the map out again, as it stands now, in the look that is in use now (`Game.relook`): what was destroyed is so
+## without falling again, and the gates and the bunkers' lifts are where they were.
+func relook() -> void:
+	for c in get_children():
+		c.free()  # whatever was still falling goes with it
+	var gates := _booms
+	var pads := _pads
+	_booms = {}
+	_pads = {}
+	for d: Dictionary in [_props, _decks, _stubs, _swaying, _sway_chunks]:
+		d.clear()
+	_hole_mats.clear()
+	_ground = null
+	_sea_floor_mat = null
+	_water_mat = null
+	_outer_sea_mat = null
+	_warm_next = 0
+	_warm_cell = -1
+	_warm_todo.clear()
+	_lay()
+	for i in gates:
+		if _booms.has(i):
+			_booms[i]["open"] = gates[i]["open"]
+			_booms[i]["angle"] = gates[i]["angle"]
+			_show_gate(_booms[i])
+	for i in pads:
+		var p: Dictionary = pads[i]
+		var at := Vector2(p["pos"].x, -p["pos"].z)
+		set_pad_lift(at, p["slide"], p["down"])
+		set_pad_lit(at, p["lit"])
+	if _ground:
+		_ground.show_changes()  # now: a paused match processes nothing
+
+
+func _lay() -> void:
+	_repaint = Scenery.repaints_ground()
 	if OriginalArt.in_use():
 		_ground = OriginalGround.new()
 		add_child(_ground)
-		_ground.build(w)
+		_ground.build(world)
 	else:
 		_build_chunks()
 		_build_kerbs()
@@ -117,7 +156,6 @@ func build(w: MapWorld) -> void:
 		if _busy_cell[i] == 1 or world.span[i] != MapWorld.Span.NONE:  # an empty cell has nothing to set up
 			@warning_ignore("integer_division")
 			_refresh_cell(i % MapWorld.COLS, i / MapWorld.COLS)
-	world.cell_changed.connect(_refresh_cell)
 	# The sea surface and floor lie across the bunker shafts: cut the openings out of both.
 	var holes: Array[Vector4] = []
 	var h := MapWorld.TILE * 0.5
@@ -601,12 +639,12 @@ func _collapse(mesh: Mesh, pos: Vector3, phase: float) -> void:
 	ghost.position = pos
 	add_child(ghost)
 	var lean := Vector3(sin(phase) * 0.12, 0, cos(phase * 1.3) * 0.12)
-	var tw := create_tween().set_parallel(true)
+	var tw := ghost.create_tween().set_parallel(true)  # its own, to end with it (`relook`)
 	tw.tween_property(ghost, "position:y", pos.y - 3.2, 1.1).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
 	tw.tween_property(ghost, "rotation", lean, 1.1)
 	tw.tween_property(ghost, "scale", Vector3(1.05, 0.7, 1.05), 1.1)
 	tw.chain().tween_callback(ghost.queue_free)
-	var fx := get_parent().get_node_or_null("Fx") as Fx
+	var fx := _fx()
 	if fx:
 		for k in 8:
 			var a := TAU * k / 8.0
@@ -630,7 +668,7 @@ func _topple(mesh: Mesh, pos: Vector3, yaw: float, swap: bool) -> void:
 	add_child(pivot)
 	tree.reparent(pivot, false)
 	pivot.rotation.y = yaw
-	var tw := create_tween()
+	var tw := pivot.create_tween()  # its own, to end with it (`relook`)
 	tw.tween_property(pivot, "rotation:x", PI / 2 * 0.97, TOPPLE_SEC).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
 	if swap:
 		tw.tween_callback(pivot.queue_free)
@@ -640,12 +678,17 @@ func _topple(mesh: Mesh, pos: Vector3, yaw: float, swap: bool) -> void:
 		tw.tween_interval(6.0)
 		tw.tween_property(pivot, "scale", Vector3(0.01, 0.01, 0.01), 1.5)
 		tw.tween_callback(pivot.queue_free)
-	var fx := get_parent().get_node_or_null("Fx") as Fx
-	if fx:
-		_after(TOPPLE_SEC, func() -> void:
+	_after(self, TOPPLE_SEC, func() -> void:
+		var fx := _fx()
+		if fx:
 			var dir := Vector3(sin(yaw), 0, cos(yaw))
 			for k in 4:
 				fx.puff(pos + dir * (0.8 + k * 0.6) + Vector3(0, 0.3, 0), 0.5, Scenery.dust(Color(0.85, 0.74, 0.55, 0.6)), 1.0))
+
+
+## The match's effects as they are now (another node after `Game.relook`), or null: the title and the editor have none.
+func _fx() -> Fx:
+	return get_parent().get_node_or_null("Fx") as Fx
 
 
 func _refresh_cell(col: int, row: int) -> void:
@@ -672,7 +715,7 @@ func _refresh_cell(col: int, row: int) -> void:
 		var ew := _span_ew(col, row)
 		if not _broken.has(i):
 			_broken[i] = true
-			var fx := get_parent().get_node_or_null("Fx") as Fx
+			var fx := _fx()
 			if fx and is_inside_tree():
 				fx.bridge_planks(pos + Vector3(0, 0.05, 0), not ew, world.take_span_push(col, row))
 		for d in [Vector2i.ZERO, Vector2i(1, 0) if ew else Vector2i(0, 1), Vector2i(-1, 0) if ew else Vector2i(0, -1)]:
@@ -753,9 +796,7 @@ func _refresh_prop(col: int, row: int) -> void:
 		if palm_falls:
 			# The wreck appears as the falling palm lands (`_topple`), not under it.
 			mi.visible = false
-			_after(TOPPLE_SEC, func() -> void:
-				if is_instance_valid(mi):
-					mi.visible = true)
+			_after(mi, TOPPLE_SEC, func() -> void: mi.visible = true)
 		elif not mi.visible and stage != MapWorld.Stage.DESTROYED:
 			mi.visible = true
 	var sway_shape = t.get("shape")
@@ -1012,20 +1053,25 @@ func _process(dt: float) -> void:
 		b["angle"] = move_toward(b["angle"], 1.0 if b["open"] else 0.0, dt / 0.5)
 		if was > 0.0 and b["angle"] == 0.0:
 			gate_shut.emit((b["node"] as Node3D).position)
-		if _ground:
-			var px := roundi(b["angle"] * GATE_SLIDE_PX)
-			if px != b["px"]:
-				b["px"] = px
-				(b["node"] as MeshInstance3D).mesh = OriginalArt.gate(b["shape"], b["team"], px)
-			continue
-		var leaves: Array = b["leaves"]
-		var width: float = 1.0 - b["angle"] * GATE_SLIDE_PX / 16.0
-		for leaf: Node3D in leaves:
-			leaf.scale.x = width
-		(b["lamps"] as Node3D).visible = b["angle"] > 0.0
+		_show_gate(b)
 	_sway_near_cameras()
 	if world and _ground == null and (_warm_next < MapWorld.COLS * MapWorld.ROWS or not _warm_todo.is_empty()):
 		_warm_looks()
+
+
+## A gate as far open as it is.
+func _show_gate(b: Dictionary) -> void:
+	if _ground:
+		var px := roundi(b["angle"] * GATE_SLIDE_PX)
+		if px != b["px"]:
+			b["px"] = px
+			(b["node"] as MeshInstance3D).mesh = OriginalArt.gate(b["shape"], b["team"], px)
+		return
+	var leaves: Array = b["leaves"]
+	var width: float = 1.0 - b["angle"] * GATE_SLIDE_PX / 16.0
+	for leaf: Node3D in leaves:
+		leaf.scale.x = width
+	(b["lamps"] as Node3D).visible = b["angle"] > 0.0
 
 
 ## The looks the map's structures can still take (damaged, destroyed, a wall's broken ends), built a little each frame
@@ -1087,7 +1133,7 @@ func _sway_near_cameras() -> void:
 			node.rotation = Vector3(sin(_wave * 1.3 + ph) * 0.035, 0, cos(_wave * 1.1 + ph * 0.7) * 0.03)
 
 
-## Run `cb` after `sec` seconds of this node's time: the tween dies with the node (no callback into freed nodes
-## after a match ends) and waits while the game is paused.
-func _after(sec: float, cb: Callable) -> void:
-	create_tween().tween_callback(cb).set_delay(sec)
+## Run `cb` after `sec` seconds of `node`'s time: the tween dies with the node (no callback into freed nodes after a
+## match ends or `relook`) and waits while the game is paused.
+func _after(node: Node, sec: float, cb: Callable) -> void:
+	node.create_tween().tween_callback(cb).set_delay(sec)

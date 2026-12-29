@@ -28,7 +28,7 @@ and drive it home in a jeep before they get yours.
   host's.
 - **The original's graphics:** set Graphics to Original in Configure → Screen and the battlefield is drawn with the 1996
   game's own art, read from your copy: the land, the buildings, the vehicles, the soldiers, the flags and the explosions.
-  It changes only your own screen, online too.
+  It changes only your own screen, online too, and you can switch in the middle of a match: pause, CONFIGURE.
 - **The original's intro:** the logos and the burning title film play when the game starts, from your copy. Any key
   skips them; Configure → Startup turns them off. If your files were read by 1.1.1 or earlier, press LOCATE once more
   to bring them in.

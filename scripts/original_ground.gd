@@ -72,6 +72,11 @@ func _write(col: int, row: int) -> void:
 
 
 func _process(_dt: float) -> void:
-	if _changed:  # once a frame, however many cells a blast changed
+	show_changes()  # once a frame, however many cells a blast changed
+
+
+## Draws the cells that have changed.
+func show_changes() -> void:
+	if _changed:
 		_changed = false
 		_texture.update(_cells)

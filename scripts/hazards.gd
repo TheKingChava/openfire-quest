@@ -438,6 +438,34 @@ func _animate(dt: float) -> void:
 		node.rotation.y = -_sub["heading"]
 
 
+## The drones, the submarine and its missile again, in the look that is in use now (`Game.relook`).
+func relook(p_fx: Fx) -> void:
+	fx = p_fx
+	for d in _drones:
+		(d["node"] as Node).free()
+		d.erase("rotors")
+		d["node"] = _drone_node(d["team"])
+		add_child(d["node"])
+	if not _sub.is_empty():
+		_swap(_sub, "node", _submarine_node())
+		if _sub.has("mnode"):
+			_swap(_sub, "mnode", _missile_node())
+		var m: Dictionary = _sub.get("missile", {})
+		if not m.is_empty():
+			_swap(m, "node", _missile_node())
+	_animate(0.0)
+
+
+## `node` in place of the one under `key`, where that was.
+func _swap(holder: Dictionary, key: String, node: Node3D) -> void:
+	var old := holder[key] as Node3D
+	node.position = old.position
+	node.rotation = old.rotation
+	add_child(node)
+	old.free()
+	holder[key] = node
+
+
 func _drone_node(team: int) -> Node3D:
 	return OriginalDrone.build(team) if OriginalArt.in_use() else Models.drone()
 

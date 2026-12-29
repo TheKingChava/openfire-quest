@@ -192,7 +192,7 @@ default on the victory screen) returns to the map list with the next unbeaten ma
   sharp as the 2D at any window size. The 3D resolution setting scales the render on top.
 - **Scenery.** The colours of the land, the sea and the light come from `Scenery` (`scripts/scenery.gd`), one set at a
   time: Tropical is the game as it was made, Winter the same islands under snow. The player picks one in Configure →
-  Screen (`--scenery=<key>` for one run); the title backdrop takes it at once, a match from its start. The ground's
+  Screen (`--scenery=<key>` for one run); the title backdrop or a match under way takes it at once. The ground's
   own colours stay the original's tile colours (`data/`, `TerrainView._colors`), which the code also reads as facts (a
   grey sub-cell is road, a green one grows tufts); a scenery repaints them only on their way into a mesh
   (`Scenery.ground`). A scenery changes nothing but the look, so it never has to match between two players, and
@@ -203,8 +203,8 @@ default on the victory screen) returns to the map list with the next unbeaten ma
   every entry Tropical has (`scenery_test`).
 - **The Original graphics.** Configure → Screen → Graphics (`--graphics=original` for one run) draws the battlefield
   from the 1996 game's own files in the player's copy: `ART.CAR` holds the pictures, `RFIRE.BIN` the shapes they go on.
-  Like a scenery it is only the look and the player's own, and a match takes it from its start; Tropical in daylight is
-  the only scenery it has. The title, the menus and the map editor keep Open Fire's look.
+  Like a scenery it is only the look and the player's own, and a match under way takes it at once; Tropical in daylight
+  is the only scenery it has. The title, the menus and the map editor keep Open Fire's look.
   - `OriginalShapes` reads the shape tables at the addresses of the American build. The European discs have a build from
     four days earlier, with the same shapes at other addresses: `OriginalShapes.EUROPEAN` says where, so an address
     added to the code needs its European one too. Any other build is turned down. `OriginalArt` puts every picture
@@ -225,6 +225,12 @@ default on the victory screen) returns to the map list with the next unbeaten ma
     flies off a building or a shot-down helicopter is its own faces (`OriginalArt.pieces`), on the same debris scripts as
     Open Fire's boxes.
   - The rules never look at it: `original_art_test` drives a match in both looks and compares them tick for tick.
+- **Another look over a match.** A scenery or the graphics picked from the pause menu show at once: `Game.relook` has
+  everything that draws make its nodes again from the match as it stands (each has a `relook` of its own: the land, the
+  rounds and mines, the turrets, the soldiers, the drones and submarine, the vehicles and wrecks, the motor pool).
+  Nothing the match goes by changes, so it works online too, where the match goes on behind the menu. What only shows
+  and soon passes (explosions, debris, tracks) is dropped. It takes less time than starting a match. Something new that
+  draws needs its place there, and `relook_test` finds what was forgotten: it looks for meshes of the last look.
 - **Day and night.** With "Time of day" on Cycle (Configure → Screen), a match has a `Daylight`
   (`scripts/daylight.gd`) that moves its light through a day in ten minutes: it starts in the morning, has about six
   minutes of daylight, one of dusk, two of moonlit night and one of dawn. Like a scenery it is only the look and the
@@ -428,6 +434,7 @@ touches gameplay.
 | `intro_test.gd`           | the parts a copy has play in order with their fades and end by themselves; a key, click or pad button skips; the setting |
 | `original_import_test.gd` | import lays the files out as the game reads them; art the Original graphics can't be drawn from stays out, and a copy read before there were any looks for it on its disc; a failed import keeps the old copy (`RF_DISC=<copy>`: a real CD too) |
 | `original_art_test.gd`    | the Original graphics: other files are turned down; every address read has its European one; every tile in every stage, every gate opening, the bridges, the hatch, and every vehicle and wreck in all eight team colours has a mesh; so has every picture of a soldier, round, mine, flag, drone, the submarine and each effect, and as many faces fly off a building as its record throws; a fight with all of them shows nothing of Open Fire's and plays the same for a guest; no clouds; a hit is yellow for 10 ticks; a match goes tick for tick as in Open Fire's look, which is back afterwards |
+| `relook_test.gd`          | another scenery or the Original graphics over a match in the thick of it, paused, from the pause menu too: the match stands as it stood, for a guest too; every cell, gate, lift, vehicle, wreck, round and man is shown as that look has it; nothing of the last one is left, and the match goes on |
 | `launcher_test.gd`        | no files → PLAY greyed; wrong folder; H for help; a copy read → PLAY lit; a Recomp copy or --play goes straight in |
 | `lan_beacon_test.gd`      | an announcement reads as a game (not another game's or version's); a host over localhost is heard, then forgotten |
 | `webrtc_test.gd`          | the WebRTC extension is there, and two peers in one process link and swap a message each way               |

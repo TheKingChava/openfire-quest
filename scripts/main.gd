@@ -1979,7 +1979,7 @@ func _build_display(v: VBoxContainer) -> void:
 	# The graphics: the original's have one look, so the scenery and the time of day under them are Open Fire's own.
 	var original_art := OriginalArt.wanted()
 	var graphics := MenuParts.chips(["Open Fire", "Original"], 1 if original_art or _art_thread else 0, _pick_graphics, 16, "graphics")
-	var graphics_tip := "Original: the battlefield in the 1996 game's own art, read from your copy. Yours alone, online too. From the next match."
+	var graphics_tip := "Original: the battlefield in the 1996 game's own art, read from your copy. Yours alone, online too."
 	if _art_thread:
 		graphics_tip = "Reading the original's art from your Return Fire copy…"
 	elif OriginalImport.art_state() == OriginalImport.Art.UNKNOWN:
@@ -1989,15 +1989,16 @@ func _build_display(v: VBoxContainer) -> void:
 	for c in graphics.get_children():
 		(c as BaseButton).disabled = _art_thread != null or OriginalImport.art_state() >= OriginalImport.Art.LOCATE
 	_setting(v, "Graphics", graphics, graphics_tip)
-	# The scenery: the title's backdrop takes it at once; a match under way keeps the one it was built in.
+	# The scenery: the title's backdrop, or a match under way, takes it at once.
 	var sceneries: Array = Scenery.keys()
 	var scenery_chips := MenuParts.chips(sceneries.map(func(k: String) -> String: return Scenery.title(k)), sceneries.find(Scenery.wanted()),
 		func(i: int) -> void:
 			Progress.set_setting("scenery", sceneries[i])
 			if _game == null:
-				_ensure_backdrop(), 16, "scenery")
+				_ensure_backdrop()
+			_relook(), 16, "scenery")
 	_setting(v, "Scenery", scenery_chips, "The Original graphics have the one scenery." if original_art else
-		"The look of the land, yours alone: the map and the rules are the same in all of them. From the next match.")
+		"The look of the land, yours alone: the map and the rules are the same in all of them.")
 	# The day-night cycle: light only, so a match under way takes it at once.
 	var time_chips := MenuParts.chips(["Day", "Cycle"], 1 if Daylight.wanted() else 0,
 		func(i: int) -> void:
@@ -2040,6 +2041,7 @@ func _pick_graphics(i: int) -> void:
 		if _art_unread:
 			i = 0
 	Progress.set_setting(OriginalArt.SETTING, OriginalArt.ORIGINAL if i == 1 else OriginalArt.OPEN_FIRE)
+	_relook()
 	if is_instance_valid(_screen) and _screen.has_meta("display") and _screen.get_meta("display"):  # still there
 		_focus_after = "graphics:%d" % i
 		_show_settings.call_deferred("screen")
@@ -2094,6 +2096,22 @@ func _set_status(text: String, lamp: Color = Color.TRANSPARENT) -> void:
 # ── matches ───────────────────────────────────────────────────────────────────
 
 
+## Puts the player's graphics and scenery in use, for everything a match builds: the original's have the one scenery.
+func _use_look() -> void:
+	OriginalArt.use(OriginalArt.wanted())
+	Scenery.use(Scenery.TROPICAL if OriginalArt.in_use() else Scenery.wanted())
+
+
+## The graphics or the scenery were picked: a match under way takes them at once.
+func _relook() -> void:
+	if not is_instance_valid(_game):
+		return
+	var was := [OriginalArt.in_use(), Scenery.in_use()]
+	_use_look()
+	if was != [OriginalArt.in_use(), Scenery.in_use()]:
+		_game.relook()
+
+
 ## Start a match on `entry`; false (and back to the menu with a message) when its map can't be loaded.
 func _start(entry: Dictionary, mode: int) -> bool:
 	Progress.flush()
@@ -2108,8 +2126,7 @@ func _start(entry: Dictionary, mode: int) -> bool:
 		TeamPalette.use(TeamPalette.training())
 	elif mode != Game.Mode.CLIENT:
 		TeamPalette.use(TeamPalette.saved())
-	OriginalArt.use(OriginalArt.wanted())  # and the player's graphics: the original's have the one scenery
-	Scenery.use(Scenery.TROPICAL if OriginalArt.in_use() else Scenery.wanted())  # for everything the match builds
+	_use_look()
 	_game = Game.new()
 	_game.name = "Game"
 	if _args.has("net-lag"):

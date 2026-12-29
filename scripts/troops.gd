@@ -526,6 +526,11 @@ func _kill(t: Dictionary) -> void:
 	t["state"] = "dying"
 	t["death"] = 0.0
 	sfx.emit("MANCRUSH", MapWorld.to_3d(t["pos"].x, t["pos"].y))
+	_lay_flat(t)
+
+
+## A dead man as he shows: flattened on a splat, or the original's body.
+func _lay_flat(t: Dictionary) -> void:
 	var node: Node3D = t["node"]
 	node.scale = Vector3(1.4, 0.12, 1.4)  # flattened
 	node.rotation.z = randf_range(-0.3, 0.3)
@@ -544,7 +549,7 @@ func _kill(t: Dictionary) -> void:
 	splat.position = node.position + Vector3(0, 0.02, 0)
 	splat.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF  # tweened every frame
 	add_child(splat)
-	var tw := create_tween()
+	var tw := splat.create_tween()  # its own, to end with it (`relook`)
 	tw.tween_interval(DEATH_SHOW + 2.5)
 	tw.tween_property(splat, "scale", Vector3(0.01, 1, 0.01), 1.5)
 	tw.tween_callback(splat.queue_free)
@@ -616,6 +621,23 @@ static var _splats := {}
 
 static func forget_meshes() -> void:
 	_meshes.clear()
+
+
+## Every man again, in the look that is in use now (`Game.relook`). The dead of the last one are gone with it, but for
+## those still falling.
+func relook() -> void:
+	for c in get_children():
+		c.free()
+	_bodies.clear()
+	for t in _troops:
+		var node := _make_soldier(t["team"])
+		t["node"] = node
+		t.erase("limbs")
+		add_child(node)
+		if t["state"] == "dying":
+			node.position = MapWorld.to_3d(t["pos"].x, t["pos"].y, 0.02)
+			_lay_flat(t)
+	_animate_all(0.0)
 
 
 func _make_soldier(team: int) -> Node3D:

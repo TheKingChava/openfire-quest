@@ -69,12 +69,34 @@ var remote := false
 const TUBE_BLEND_SEC := 0.2
 
 var _remote_nodes := {}  # id -> MeshInstance3D
+var _remote_shots := {}  # id -> the shot as the last snapshot had it, for `_make_visual`
 var _remote_trail := {}
 
 
 func setup(p_world: MapWorld, p_fx: Fx) -> void:
 	world = p_world
 	fx = p_fx
+
+
+## Every round and mine again, in the look that is in use now (`Game.relook`).
+func relook(p_fx: Fx) -> void:
+	fx = p_fx
+	for s in _shots:
+		(s["node"] as Node).free()
+		s["node"] = _make_visual(s)
+	for id in _remote_nodes:
+		(_remote_nodes[id] as Node).free()
+		_remote_nodes[id] = _make_visual(_remote_shots[id])
+	for m in _mines:
+		var old := m["node"] as Node3D
+		var node := _mine_visual()
+		node.position = old.position
+		_turn_mine(node, m)
+		add_child(node)
+		old.free()
+		m["node"] = node
+		var armed: bool = m["arm"] <= 0.0
+		_light_mine(node, m.get("lit", false) and not armed, armed)
 
 
 func spawn(spec: Dictionary) -> void:
@@ -566,12 +588,16 @@ func _place_mine(spec: Dictionary) -> void:
 func _add_mine(at: Vector2, team: int, arm: float) -> void:
 	var node := _mine_visual()
 	node.position = MapWorld.to_3d(at.x, at.y, 0.02)
-	var turned := randf() * TAU
-	if not OriginalArt.in_use():
-		node.rotation.y = turned
+	var mine := {"pos": at, "arm": arm, "team": team, "node": node, "blink": 0.0, "lit": false, "turned": randf() * TAU}
+	_turn_mine(node, mine)
 	add_child(node)
 	_light_mine(node, false, arm <= 0.0)
-	_mines.append({"pos": at, "arm": arm, "team": team, "node": node, "blink": 0.0, "lit": false})
+	_mines.append(mine)
+
+
+## Open Fire's mines lie every way; the original's picture has the one.
+func _turn_mine(node: Node3D, mine: Dictionary) -> void:
+	node.rotation.y = 0.0 if OriginalArt.in_use() else mine.get("turned", 0.0)
 
 
 ## Field mines from the map header (`Game.ts`): random open land tiles, not within 2 tiles of a bunker,
@@ -815,6 +841,7 @@ func apply_state(state: Dictionary, dt: float) -> void:
 		if entry.size() > 5 and entry[5] != Vector3.ZERO:
 			shot["vis_off"] = entry[5]  # the host's remaining tube offset, drawn as is
 			shot["vis_t"] = 0.0
+		_remote_shots[id] = shot
 		var exhaust: Array = entry[6] if entry.size() > 6 else []
 		var mi: MeshInstance3D = _remote_nodes.get(id)
 		if mi == null:
@@ -835,6 +862,7 @@ func apply_state(state: Dictionary, dt: float) -> void:
 		if not seen.has(id):
 			(_remote_nodes[id] as Node).queue_free()
 			_remote_nodes.erase(id)
+			_remote_shots.erase(id)
 			_remote_trail.erase(id)
 	var mines: Array = state["m"]
 	while _mines.size() < mines.size():

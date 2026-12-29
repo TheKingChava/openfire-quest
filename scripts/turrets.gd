@@ -94,6 +94,18 @@ func setup(p_world: MapWorld, p_projectiles: Projectiles) -> void:
 	world.cell_changed.connect(_on_cell_changed)
 
 
+## Every gun again, in the look that is in use now (`Game.relook`).
+func relook() -> void:
+	for t in _turrets:
+		var old := t.head
+		t.head = Models.turret_head(t.owner)
+		t.head.position = old.position
+		t.head.rotation = old.rotation
+		t.head.visible = old.visible
+		add_child(t.head)
+		old.free()
+
+
 func _on_cell_changed(col: int, row: int) -> void:
 	var i: int = _by_cell.get(Vector2i(col, row), -1)
 	if i >= 0 and i < _turrets.size():

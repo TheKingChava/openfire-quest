@@ -83,6 +83,8 @@ const BAY_LED_STEP := 0.3
 
 var _bay_lights := {}  # kind -> {spot, cone, leds, label}
 var _clouds: Array[Node3D] = []
+## The land over the cut and what grows on it.
+var _surface: Array[Node3D] = []
 var _environment: Environment
 var _sun: DirectionalLight3D
 var _lives := {}
@@ -333,16 +335,40 @@ func _build_bay(kind: String) -> void:
 		led.position = Vector3(_led_x(cx, i), floor_y - 0.35, 0.16)
 		_stage.add_child(led)
 		leds.append(led)
+	_bay_lights[kind] = {"spot": spot, "cone": cone, "leds": leds}
+	_park(kind)
+
+
+## The bay's vehicle, standing in it.
+func _park(kind: String) -> void:
+	var b: Vector2 = BAYS[kind]
 	var v := Models.vehicle(kind, team)
 	Models.park(v)
 	var rotor := v.get_node_or_null("Rotor") as Node3D
 	if rotor:
 		Models.set_rotor_unfold(rotor, 0.0)  # stowed with its blades folded, as it comes up on the pad
-	v.position = Vector3(cx, floor_y, -3.0)
-	v.rotation.y = -PI / 2 if cx < 0 else PI / 2
+	v.position = Vector3(b.x, b.y, -3.0)
+	v.rotation.y = -PI / 2 if b.x < 0 else PI / 2
 	_stage.add_child(v)
 	_vehicles[kind] = v
-	_bay_lights[kind] = {"spot": spot, "cone": cone, "leds": leds}
+
+
+## The vehicles again, in the look that is in use now, where they are, and the land above in its scenery
+## (`Game.relook`).
+func relook() -> void:
+	for kind in KINDS:
+		var old: Node3D = _vehicles[kind]
+		_park(kind)
+		var v: Node3D = _vehicles[kind]
+		v.position = old.position
+		v.rotation = old.rotation
+		v.visible = old.visible
+		old.free()
+	for node in _surface:
+		node.free()
+	_surface.clear()
+	_build_surface()
+	daylight(Scenery.color("pool_sky"), Color.WHITE)
 
 
 func _build_surface() -> void:
@@ -356,7 +382,8 @@ func _build_surface() -> void:
 		var h := 0.3 + rng.randf_range(0.0, 0.25)
 		k.box(Vector3(x, h * 0.5, -0.5), Vector3(1.0, h, 1.0), Scenery.ground(Color(0.78, 0.6, 0.38), Scenery.Ground.SAND).lightened(rng.randf_range(-0.05, 0.05)), Basis.IDENTITY, Scenery.ground(Color(0.42, 0.55, 0.26), Scenery.Ground.GRASS).lightened(rng.randf_range(-0.05, 0.08)))
 	k.box(Vector3(0, 0.1, -24), Vector3(90, 0.3, 46), Color(0.8, 0.64, 0.42), Basis.IDENTITY, Scenery.ground(Color(0.8, 0.66, 0.44), Scenery.Ground.SAND))  # ground beyond the cut
-	_stage.add_child(k.instance("Surface"))
+	_surface.append(k.instance("Surface"))
+	_stage.add_child(_surface[0])
 	for i in 9:
 		var x := rng.randf_range(-30, 30)
 		if absf(x) < 6:
@@ -371,6 +398,7 @@ func _build_surface() -> void:
 		var mi := m.instance("Plant")
 		mi.position = Vector3(x, 0.4, rng.randf_range(-10, -2))
 		_stage.add_child(mi)
+		_surface.append(mi)
 
 
 func _build_clouds() -> void:

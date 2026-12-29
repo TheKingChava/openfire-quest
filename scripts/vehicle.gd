@@ -242,6 +242,42 @@ func setup(p_kind: String, p_team: int, p_world: MapWorld, p_stats: Dictionary, 
 	ammo2 = float(stats["secondaryAmmoMax"])
 	_turn_speed = DRIVE_DEFS[kind]["turn"]
 	_heli_climb_dir = 1.0 if randf() < 0.5 else -1.0
+	_build_model()
+	_anim_heading = heading
+	_anim_ammo = ammo
+	_sync_visual()
+
+
+## Its model again, in the look that is in use now (`Game.relook`), showing it as it is: its damage, or its wreck.
+func relook() -> void:
+	var wreck := get_node_or_null("Wreck")
+	if wreck:
+		wreck.free()
+	_model.free()
+	for parts: Array in [_wheels, _steer_pivots, _tracks, _tubes, _racks]:
+		parts.clear()
+	_blur_mat = null
+	_lift_clip = null
+	_lift_clipped = false
+	_flashing = false
+	_shown_floats = 0.0
+	_shown_unfold = 1.0
+	_damage_level = 0
+	_wreck_debris = false
+	_build_model()
+	if _wrecked_visual:
+		var burnt_at := _wrecked_at_ms
+		_make_wreck_visual()
+		_wrecked_at_ms = burnt_at
+	elif _original == null:
+		for level in range(1, _damage_now() + 1):
+			_add_battle_damage(level)
+	_sync_visual()
+	_model.reset_physics_interpolation()
+
+
+## The model, and the parts of it that move.
+func _build_model() -> void:
 	_model = Models.vehicle(kind, team)
 	_original = _model as OriginalVehicle
 	add_child(_model)
@@ -273,9 +309,6 @@ func setup(p_kind: String, p_team: int, p_world: MapWorld, p_stats: Dictionary, 
 		var r := _model.get_node_or_null(n)
 		if r:
 			_racks.append(r as Node3D)
-	_anim_heading = heading
-	_anim_ammo = ammo
-	_sync_visual()
 
 
 var move_speed: float:
@@ -1039,7 +1072,7 @@ func _sync_visual() -> void:
 	if kind == "jeep" and tire_inflation != _shown_floats and not _wrecked_visual and _original == null:
 		_shown_floats = tire_inflation
 		Models.set_floats(_model, tire_inflation)
-	var dl := 0 if health >= max_health * 0.5 else (1 if health >= max_health * 0.25 else 2)
+	var dl := _damage_now()
 	if dl > _damage_level and not is_destroyed() and _original == null:
 		_add_battle_damage(dl)
 	if is_destroyed() and not _wrecked_visual:
@@ -1058,6 +1091,11 @@ func _sync_visual() -> void:
 				var mi := c as MeshInstance3D
 				if mi.name != "Blur":
 					mi.material_override = _flash_material() if flash else (Models._lamp_mat if mi.name == "Lamps" else null)
+
+
+## How battered it is (`_damage_level`) by its armour.
+func _damage_now() -> int:
+	return 0 if health >= max_health * 0.5 else (1 if health >= max_health * 0.25 else 2)
 
 
 var _wrecked_visual := false

@@ -159,6 +159,12 @@ func _exit_tree() -> void:
 	shade = Color.WHITE
 
 
+## Lights everything anew for the second it is: the scenery or what it lights changed (`Game.relook`).
+func relight() -> void:
+	_applied = []
+	apply(true)
+
+
 ## Ends the cycle in a match that goes on: the scenery's own light again.
 func stop() -> void:
 	clock = NOON
