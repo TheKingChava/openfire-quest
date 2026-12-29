@@ -224,6 +224,10 @@ default on the victory screen) returns to the map list with the next unbeaten ma
     dust, craters, casings or sparks, and only the submarine's missile trails smoke, so `Fx` leaves the rest out. What
     flies off a building or a shot-down helicopter is its own faces (`OriginalArt.pieces`), on the same debris scripts as
     Open Fire's boxes.
+  - The motor pool is a flat picture in the original, so there `MotorPool` shows an `OriginalPool` in place of its 3D
+    cut: the sky, the earth and the bays laid from the original's pictures, with its own dice, in a pane of its own
+    height (320×152 px for one player, 156×149 for each of two) that a wider window only makes wider. `MotorPool` has
+    the choice, the lift script and the fade for both, and only the cut in use exists.
   - The rules never look at it: `original_art_test` drives a match in both looks and compares them tick for tick.
 - **Another look over a match.** A scenery or the graphics picked from the pause menu show at once: `Game.relook` has
   everything that draws make its nodes again from the match as it stands (each has a `relook` of its own: the land, the
@@ -394,7 +398,7 @@ tests never touch your progress. `collision_test.gd` shares its maps among one G
 
 About half the tests run without the original's files: `aa`, `achievements`, `bunker_rise`, `credits`, `disc_reader`,
 `depot` (its refilling; the shipped maps' pads need the files), `guest_prediction`, `hit_points`, `intro`, `jeep_float`, `launcher`, `map_generator`, `online_board`, `original_import`,
-`original_art` (only that other files are turned down), `original_camera`, `random_options`, `scenery`, `sound_mix`, `stm_film`, `team_palette`, `title`, `troop`, `volume` and `wall_record`. The rest play the original's maps, sounds
+`original_art` (only that other files are turned down), `original_pool` (only its pane and dice), `original_camera`, `random_options`, `scenery`, `sound_mix`, `stm_film`, `team_palette`, `title`, `troop`, `volume` and `wall_record`. The rest play the original's maps, sounds
 or music: without an imported copy or `media/` they
 print `SKIP` and exit 0 (`tests/needs_original.gd`). A new test that needs those files should start the same way.
 
@@ -434,6 +438,7 @@ touches gameplay.
 | `intro_test.gd`           | the parts a copy has play in order with their fades and end by themselves; a key, click or pad button skips; the setting |
 | `original_import_test.gd` | import lays the files out as the game reads them; art the Original graphics can't be drawn from stays out, and a copy read before there were any looks for it on its disc; a failed import keeps the old copy (`RF_DISC=<copy>`: a real CD too) |
 | `original_art_test.gd`    | the Original graphics: other files are turned down; every address read has its European one; every tile in every stage, every gate opening, the bridges, the hatch, and every vehicle and wreck in all eight team colours has a mesh; so has every picture of a soldier, round, mine, flag, drone, the submarine and each effect, and as many faces fly off a building as its record throws; a fight with all of them shows nothing of Open Fire's and plays the same for a guest; no clouds; a hit is yellow for 10 ticks; a match goes tick for tick as in Open Fire's look, which is back afterwards |
+| `original_pool_test.gd`   | the motor pool in the Original graphics: its pane for any window, the original's dice; every picture there and no hole in the ground; each vehicle in its bay in its team's colour; a launch along the bay's floor, then up with the lift into the dark; an empty bay stays dark; the other look in the middle of a launch shows the other bunker at the same moment, and only one is there |
 | `relook_test.gd`          | another scenery or the Original graphics over a match in the thick of it, paused, from the pause menu too: the match stands as it stood, for a guest too; every cell, gate, lift, vehicle, wreck, round and man is shown as that look has it; nothing of the last one is left, and the match goes on |
 | `launcher_test.gd`        | no files → PLAY greyed; wrong folder; H for help; a copy read → PLAY lit; a Recomp copy or --play goes straight in |
 | `lan_beacon_test.gd`      | an announcement reads as a game (not another game's or version's); a host over localhost is heard, then forgotten |

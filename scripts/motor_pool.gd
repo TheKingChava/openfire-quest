@@ -3,6 +3,8 @@
 ## underneath. It fades in from black as it shows and takes a pick only once lit (`sub_40BC40`); a pick runs the bay's
 ## lift script (`SCRIPTS`): the vehicle rolls onto the lift and rides up as the view fades out.
 ## One per player view, so hotseat gets a bunker per half.
+## The cut is Open Fire's own 3D scene (`_stage`) or, in the Original graphics, the 1996 game's picture (`OriginalPool`):
+## only the one in use is there (`_build_cut`). Which bay, the launch, the fade and the map are the same for both.
 class_name MotorPool
 extends Control
 
@@ -72,10 +74,14 @@ const PIPE := Color(0.32, 0.5, 0.3)
 
 var slot := 0
 var team := 0
+var _solo := true
+## The cut in the Original graphics, null in Open Fire's, whose own is `_view`.
+var _original: OriginalPool
 var _viewport := SubViewport.new()
-var _stage := Node3D.new()
-var _camera := Camera3D.new()
-var _lift := Node3D.new()
+var _view: SharpView
+var _stage: Node3D
+var _camera: Camera3D
+var _lift: Node3D
 var _vehicles := {}  # kind -> Node3D
 ## Bay running light: lamps in the row under each bay and seconds per step (the original's 7 lamps, 0.9 s cycle).
 const BAY_LEDS := 7
@@ -100,20 +106,20 @@ var _light := 0.0
 var _message: Label
 
 
-func setup(p_slot: int, p_team: int, stats: Dictionary, world: MapWorld, solo: bool) -> void:
+func setup(p_slot: int, p_team: int, _stats: Dictionary, world: MapWorld, solo: bool) -> void:
 	slot = p_slot
 	team = p_team
 	theme = UiTheme.theme()
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_STOP
 
-	var view := SharpView.new(_viewport)  # at the window's real resolution
-	view.set_anchors_preset(Control.PRESET_FULL_RECT)
-	add_child(view)
+	_solo = solo
+	_view = SharpView.new(_viewport)  # at the window's real resolution
+	_view.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(_view)
 	_viewport.own_world_3d = true
 	_viewport.msaa_3d = Viewport.MSAA_4X
-	_viewport.add_child(_stage)
-	_build_scene(stats)
+	_build_cut()
 	_build_overlays(world, solo)
 	# The end of a launch fades the cut out (`sub_40BB00`), not the console below it.
 	_fade.color = Color.BLACK  # unlit (`_light`)
@@ -123,6 +129,33 @@ func setup(p_slot: int, p_team: int, stats: Dictionary, world: MapWorld, solo: b
 
 
 # ── scene ─────────────────────────────────────────────────────────────────────
+
+
+## The cut in the look that is in use now, and nothing of the other look's.
+func _build_cut() -> void:
+	if _original:
+		_original.free()
+		_original = null
+	if _stage:
+		_stage.free()
+		_stage = null
+		_environment = null
+		for made: Variant in [_vehicles, _bay_lights, _clouds, _surface]:
+			made.clear()
+	_view.visible = not OriginalArt.in_use()
+	if OriginalArt.in_use():
+		_original = OriginalPool.new()
+		_original.setup(slot, team, _solo)
+		add_child(_original)
+		move_child(_original, _view.get_index() + 1)  # under the fade and the map
+	else:
+		_build_scene()
+	_render()
+
+
+## The 3D cut is drawn only while the pool shows and is Open Fire's.
+func _render() -> void:
+	_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS if visible and _original == null else SubViewport.UPDATE_DISABLED
 
 
 ## The light from above: the sky's colour and the hour's shade (`Daylight`; white by day). The sun over the pool
@@ -140,7 +173,12 @@ func daylight(sky: Color, shade: Color) -> void:
 	_sun.light_energy = 1.1 * dim
 
 
-func _build_scene(_stats: Dictionary) -> void:
+func _build_scene() -> void:
+	_stage = Node3D.new()
+	_camera = Camera3D.new()
+	_lift = Node3D.new()
+	_fitted = Vector2i.ZERO
+	_viewport.add_child(_stage)
 	var env := WorldEnvironment.new()
 	var e := Environment.new()
 	e.background_mode = Environment.BG_COLOR
@@ -353,9 +391,14 @@ func _park(kind: String) -> void:
 	_vehicles[kind] = v
 
 
-## The vehicles again, in the look that is in use now, where they are, and the land above in its scenery
-## (`Game.relook`).
+## The cut again in the look that is in use now (`Game.relook`). Another scenery only changes the land above and the
+## light: the vehicles are made again where they are.
 func relook() -> void:
+	if OriginalArt.in_use() or _original:
+		_build_cut()
+		refresh(_lives, _sel, _message.text)
+		_process(0.0)  # all of it now: the match may be paused
+		return
 	for kind in KINDS:
 		var old: Node3D = _vehicles[kind]
 		_park(kind)
@@ -473,6 +516,8 @@ func refresh(lives: Dictionary, sel: int, message: String) -> void:
 	_lives = lives
 	_sel = sel
 	_message.text = message
+	if _original:
+		return  # it is shown the lives each frame (`_process`)
 	for k in KINDS:
 		var n: int = lives.get(k, 0)
 		var animating: bool = not _anim.is_empty() and _anim["kind"] == k
@@ -560,13 +605,14 @@ static func _px_to_y(px: float) -> float:
 
 func set_active(active: bool) -> void:
 	visible = active
-	_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS if active else SubViewport.UPDATE_DISABLED
+	_render()
 	_light = 0.0
 	_fade.color.a = 1.0 if active else 0.0
 	if not active:
 		_anim = {}
-		_reset_vehicles()
-		_lift.position = Vector3(0, REST_Y, 0)  # back at rest when the pool next shows
+		if _original == null:
+			_reset_vehicles()
+			_lift.position = Vector3(0, REST_Y, 0)  # back at rest when the pool next shows
 
 
 func _reset_vehicles() -> void:
@@ -581,6 +627,10 @@ func _process(dt: float) -> void:
 	if not is_visible_in_tree():
 		return
 	_time += dt
+	if _original:
+		_original.show_bays(_lives, KINDS[_sel], _time)
+		_animate(dt)
+		return
 	_fit_camera()
 	for c in _clouds:
 		c.position.x += dt * 0.6
@@ -610,27 +660,34 @@ func _process(dt: float) -> void:
 ## (`set_active`).
 func _animate(dt: float) -> void:
 	if _anim.is_empty():
-		_lift.position = _lift.position.lerp(Vector3(0, REST_Y, 0), 1.0 - exp(-5.0 * dt))
+		if _original:
+			_original.pose(REST_PX, "", Vector2.ZERO)
+		else:
+			_lift.position = _lift.position.lerp(Vector3(0, REST_Y, 0), 1.0 - exp(-5.0 * dt))
 		_light = minf(1.0, _light + dt * 60.0 * LIGHT_STEP / float(LIT))
 		_fade.color.a = 1.0 - _light
 		return
 	var kind: String = _anim["kind"]
-	var b: Vector2 = BAYS[kind]
-	var v: Node3D = _vehicles[kind]
 	_anim["t"] += dt
 	var plan := launch_plan(kind)
 	var tick: float = _anim["t"] * 60.0
 	if tick >= plan["launch"] and not _anim.has("launched"):
 		_anim["launched"] = true
 		launched.emit(kind)
+	_fade.color.a = 1.0 - _plan_at(plan, "level", tick)
 	var lift := _plan_at(plan, "lift", tick)
-	var along := _plan_at(plan, "roll", tick) / float(plan["roll_to"])
+	var roll := _plan_at(plan, "roll", tick)
+	if _original:
+		_original.pose(lift, kind, Vector2(roll, minf(lift - plan["floor"], 0.0)))
+		return
+	var b: Vector2 = BAYS[kind]
+	var v: Node3D = _vehicles[kind]
+	var along := roll / float(plan["roll_to"])
 	_lift.position = Vector3(0, _px_to_y(lift), 0)
 	# On its bay's floor until the lift, level with it, has it and carries it up.
 	v.position = Vector3(b.x * (1.0 - along), _px_to_y(minf(lift, plan["floor"])), -3.0)
 	if along >= 1.0:
 		v.rotation.y = lerp_angle(v.rotation.y, 0.0, 1.0 - exp(-6.0 * dt))  # turn to face the camera's north
-	_fade.color.a = 1.0 - _plan_at(plan, "level", tick)
 
 
 ## Fit the whole cut (shaft, bays, a strip of sky) in whatever shape this player's view has.

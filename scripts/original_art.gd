@@ -6,7 +6,8 @@
 ## The world is the same size in both (8 px to a world unit), so a shape stands where Open Fire's own model would:
 ## `Models` hands out these meshes while the Original graphics are `in_use`, `TerrainView` lays `OriginalGround` for the
 ## land and the sea, `OriginalVehicle` moves a vehicle's parts, `OriginalSprites` has what is little more than a picture
-## (soldiers, rounds, mines, the flag, drones, the submarine) and `OriginalFx` plays the explosions.
+## (soldiers, rounds, mines, the flag, drones, the submarine) and `OriginalFx` plays the explosions. `OriginalPool` is
+## the motor pool, a flat picture on the screen.
 ##
 ## Shapes: `OriginalShapes`; x east, y south, z up, in px. A face is a quad with a whole picture (a "cel" of ART.CAR)
 ## stretched over it. Pictures stay palette entries on one sheet (`shaders/original_art.gdshader`), so a team colour the
@@ -50,6 +51,9 @@ const GREEN_BODY := 180
 ## The flags have three shades of their own: the cloth's (105), its light and its dark.
 const FLAG_SHADES: Array[int] = [104, 105, 113]
 const FLAG_CLOTH := 105
+## The motor pool's pictures of the vehicles (`OriginalPool`) have two more greens, which other things on the battlefield
+## use as well.
+const POOL_RAMP: Array[int] = [90, 176, 178, 180, 181, 182, 183]
 
 ## `sub_402B80`: a house or factory shows other pictures from cell to cell, by the cell's die (`MapWorld.cell_die`): one
 ## of three roofs (face 4), a door on its front and windows on its other walls (faces 1–3: west, east and south), and a
@@ -377,6 +381,43 @@ static func team_look(team: int) -> Vector2i:
 	team = clampi(team, 0, 1)
 	var preset: int = TeamPalette.chosen()[team]
 	return Vector2i(preset, 0) if preset < 2 else Vector2i(1, team + 1)
+
+
+# ── pictures for the screen (`OriginalPool`) ──────────────────────────────────
+
+
+## `cel` in its own colours.
+static func picture(cel: int) -> Image:
+	return _painted(cel, _palette)
+
+
+## `cel`, a team's brown picture with the green one next, as `team`'s vehicle in the motor pool.
+static func team_picture(cel: int, team: int) -> Image:
+	var look := team_look(team)
+	var colours := _palette.duplicate()
+	if look.y > 0:
+		for i in POOL_RAMP:
+			colours[i] = _shade(TeamPalette.body(team), i, GREEN_BODY)
+	return _painted(cel + look.x, colours)
+
+
+## `cel` as light, to be added to what is under it: 3 of 255 more for each entry further on in the palette.
+static func light_picture(cel: int) -> Image:
+	var colours := PackedColorArray()
+	for i in 256:
+		var v := minf(3.0 * (i + 1) / 255.0, 1.0)
+		colours.append(Color(v, v, v) if _palette[i].a > 0.0 else Color.TRANSPARENT)
+	return _painted(cel, colours)
+
+
+static func _painted(cel: int, colours: PackedColorArray) -> Image:
+	var size: Vector2i = (_rects[cel] as Rect2i).size
+	var entries := _cel_image(cel, size).get_data()
+	var img := Image.create_empty(size.x, size.y, false, Image.FORMAT_RGBA8)
+	for i in entries.size():
+		@warning_ignore("integer_division")
+		img.set_pixel(i % size.x, i / size.x, colours[entries[i]])
+	return img
 
 
 static func palette_texture() -> Texture2D:

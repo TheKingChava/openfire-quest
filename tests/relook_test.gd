@@ -283,7 +283,9 @@ func _cells(look: String) -> void:
 func _nothing_else(look: String) -> void:
 	var parts: Array = [game] + guest.values()
 	for seat in game.seats:
-		parts += seat.view.pool._vehicles.values()
+		var pool := seat.view.pool
+		parts += pool._vehicles.values()
+		_check((pool._original != null) == (look == "original") and (pool._stage == null) == (look == "original"), "%s: its own bunker, and only that" % look)
 	var odd := {}
 	for part: Node in parts:
 		for c in part.find_children("*", "MeshInstance3D", true, false):
@@ -311,7 +313,7 @@ func _picture() -> Dictionary:
 	for i in 2:
 		parts["vehicle %d" % i] = game.seats[i].vehicle
 		parts["flag %d" % i] = game.flags[i]["node"]
-		parts["pool %d" % i] = game.seats[i].view.pool._stage
+		parts["pool %d" % i] = game.seats[i].view.pool
 	for part: String in parts:
 		var sways: bool = part.contains("hazards") or part.begins_with("flag")
 		var seen: Array[String] = []
