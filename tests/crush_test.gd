@@ -44,7 +44,7 @@ func _run() -> void:
 			for i in 3:
 				await process_frame
 			var shape := str(TileDb.get_tile(byte).get("shape"))
-			_check(w.cell_stage(cell.x, cell.y) == MapWorld.Stage.DESTROYED and heard.has("building:%s:1" % shape) and not heard.has("building:%s:0" % shape),
+			_check(w.cell_stage(cell.x, cell.y) == MapWorld.Stage.DESTROYED and heard.any(func(k: String) -> bool: return k.begins_with("building:%s:1:" % shape)) and not heard.any(func(k: String) -> bool: return k.begins_with("building:%s:0:" % shape)),
 				"%s run over from %.1f units away: crushed, not blown up (%s)" % [shape, half + float(fp[0]), heard])
 			game.queue_free()
 			await process_frame

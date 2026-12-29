@@ -141,7 +141,7 @@ func spawn(spec: Dictionary) -> void:
 		shot["gravity"] = GRENADE_GRAVITY
 		shot["life"] = 2.0 * vy / GRENADE_GRAVITY + 0.5
 		sfx.emit("THROW%d" % (randi() % 3 + 1), MapWorld.to_3d(origin.x, origin.z, origin.y))
-		_launch_fx(weapon, origin, dir, true)
+		_launch_fx(weapon, origin, dir, shot["team"], true)
 	else:
 		shot["carrier"] = spec.get("carrier_vel", Vector2.ZERO)
 		_update_velocity(shot)
@@ -149,16 +149,20 @@ func spawn(spec: Dictionary) -> void:
 		# and the turrets' Missle, the guns Cannon (`SoundMix.RECORDS`).
 		sfx.emit(("LARGEMISSILE" if weapon.begins_with("heliMissile") else "MISSILE") if shot["missile"] else "CANNON",
 			MapWorld.to_3d(origin.x, origin.z, origin.y))
-		_launch_fx(weapon, origin + _game_offset(shot), dir, true, shot.get("exhaust", []))
+		_launch_fx(weapon, origin + _game_offset(shot), dir, shot["team"], true, shot.get("exhaust", []))
 	shot["node"] = _make_visual(shot)
 	_shots.append(shot)
 
 
 ## Firing effects at the muzzle (world units). `flash` false when the host already sent the flash over the network.
 ## `exhaust`: [rear point, outward direction] in Godot space where the launcher's back-blast comes out; without it
-## the smoke puffs just behind the muzzle.
-func _launch_fx(weapon: String, origin: Vector3, dir: Vector2, flash: bool, exhaust: Array = []) -> void:
+## the smoke puffs just behind the muzzle. The original's smoke hangs on the vehicle that fired (`OriginalFx.launch`).
+func _launch_fx(weapon: String, origin: Vector3, dir: Vector2, team: int, flash: bool, exhaust: Array = []) -> void:
 	var at := MapWorld.to_3d(origin.x, origin.z, origin.y)
+	if fx.original:
+		for v: Vehicle in vehicles:
+			if v.team == team:
+				fx.original.launch(weapon, v, at)
 	var back := Vector3(-dir.x, 0, dir.y) * 1.2  # behind the launcher, Godot space
 	var missile: bool = DEFS.get(weapon, {}).get("missile", false)
 	if weapon == "grenade":
@@ -190,6 +194,11 @@ func _update_velocity(shot: Dictionary) -> void:
 ## with a grey tail), jeep grenade 1779–1802 (a ribbed pineapple in the thrower's team colours, tumbling). Airborne
 ## shots carry a ground shadow, like the original's shadow sprites.
 func _make_visual(shot: Dictionary) -> MeshInstance3D:
+	if OriginalArt.in_use():
+		var picture := OriginalRound.build(shot["weapon"], int(shot.get("team", 0)))
+		_place_visual(picture, shot)
+		add_child(picture)
+		return picture
 	var mi := MeshInstance3D.new()
 	var weapon: String = shot["weapon"]
 	mi.mesh = projectile_mesh(weapon, int(shot.get("team", 0)))
@@ -303,8 +312,11 @@ static func _game_offset(shot: Dictionary) -> Vector3:
 func _place_visual(mi: MeshInstance3D, shot: Dictionary) -> void:
 	var p: Vector3 = shot["pos"]
 	var v: Vector3 = shot["vel"]
-	mi.position = MapWorld.to_3d(p.x, p.z, p.y) + _visual_offset(shot)
 	var gv := Vector3(v.x, v.y, -v.z)
+	if mi is OriginalRound:
+		(mi as OriginalRound).place(MapWorld.to_3d(p.x, p.z, p.y) + _visual_offset(shot), gv)
+		return
+	mi.position = MapWorld.to_3d(p.x, p.z, p.y) + _visual_offset(shot)
 	if gv.length() > 0.01:
 		mi.look_at(mi.position + gv, Vector3.UP if absf(gv.normalized().y) < 0.99 else Vector3.FORWARD)
 	if shot["weapon"] == "grenade":
@@ -487,11 +499,13 @@ func _explode(s: Dictionary, pos: Vector3, surface: Impact) -> void:
 	var on_water := surface == Impact.GROUND and pos.y <= 0.05 and world.water_level(pos.x, pos.z) > 0
 	var at := MapWorld.to_3d(pos.x, pos.z, maxf(pos.y, TerrainView.water_y() if on_water else 0.0))
 	var big: bool = s["missile"] or s["weapon"] == "grenade"
+	var record := "missile" if big else "shell"
+	var road := world.surface(pos.x, pos.z) == "road"
 	if on_water:
-		fx.splash(at)
+		fx.splash(at, record + "Water")
 		sfx.emit("SPLASH", at)
 	else:
-		fx.explosion(at, 1.2 if big else 0.7)
+		fx.explosion(at, 1.2 if big else 0.7, record + {Impact.OBJECT: "Object", Impact.STRUCTURE: "Structure"}.get(surface, "Concrete" if road else "Land"))
 		if pos.y < 0.3:
 			fx.scorch(at, 1.1 if big else 0.6)
 		match surface:
@@ -501,7 +515,7 @@ func _explode(s: Dictionary, pos: Vector3, surface: Impact) -> void:
 				sfx.emit("SMALLBOOM", at)
 			_:
 				# Shells on a road (classes 0x49–0x53) ring as concrete; missiles and grenades burst the same anywhere.
-				sfx.emit("MISSILEU" if big else ("CONCRETE" if world.surface(pos.x, pos.z) == "road" else "DIRTHIT"), at)
+				sfx.emit("MISSILEU" if big else ("CONCRETE" if road else "DIRTHIT"), at)
 	# A grenade landing on an armed mine just clangs off it.
 	if s["weapon"] == "grenade":
 		var gm := mine_at(pos.x, pos.z, 0.8)
@@ -552,8 +566,11 @@ func _place_mine(spec: Dictionary) -> void:
 func _add_mine(at: Vector2, team: int, arm: float) -> void:
 	var node := _mine_visual()
 	node.position = MapWorld.to_3d(at.x, at.y, 0.02)
-	node.rotation.y = randf() * TAU
+	var turned := randf() * TAU
+	if not OriginalArt.in_use():
+		node.rotation.y = turned
 	add_child(node)
+	_light_mine(node, false, arm <= 0.0)
 	_mines.append({"pos": at, "arm": arm, "team": team, "node": node, "blink": 0.0, "lit": false})
 
 
@@ -636,6 +653,10 @@ static func prepare_materials() -> void:
 
 
 func _mine_visual() -> Node3D:
+	if OriginalArt.in_use():
+		var flat := MeshInstance3D.new()
+		flat.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		return flat
 	prepare_materials()
 	var root := Node3D.new()
 	var body := MeshInstance3D.new()
@@ -656,6 +677,15 @@ func _mine_visual() -> Node3D:
 	return root
 
 
+## Shows a mine's lamp on or off, and in the original's picture whether it is `armed`.
+func _light_mine(node: Node3D, lit: bool, armed: bool) -> void:
+	var lamp := node.get_node_or_null("Lamp") as MeshInstance3D
+	if lamp:
+		lamp.material_override = _lamp_on if lit else _lamp_off
+	else:
+		(node as MeshInstance3D).mesh = OriginalSprites.mine(OriginalSprites.Mine.LIT if lit else (OriginalSprites.Mine.ARMED if armed else OriginalSprites.Mine.ARMING))
+
+
 func _tick_mines(dt: float) -> void:
 	for i in range(_mines.size() - 1, -1, -1):
 		var m := _mines[i]
@@ -669,9 +699,8 @@ func _tick_mines(dt: float) -> void:
 				m["lit"] = not m["lit"]
 				if m["lit"]:
 					sfx.emit("BUTTON", MapWorld.to_3d(m["pos"].x, m["pos"].y))
-			((m["node"] as Node3D).get_node("Lamp") as MeshInstance3D).material_override = _lamp_on if m["lit"] else _lamp_off
-			if m["arm"] <= 0.0:
-				((m["node"] as Node3D).get_node("Lamp") as MeshInstance3D).material_override = _lamp_off
+			var armed: bool = m["arm"] <= 0.0
+			_light_mine(m["node"], m["lit"] and not armed, armed)
 			continue
 		for v in vehicles:
 			var veh := v as Vehicle
@@ -773,7 +802,7 @@ func export_state() -> Dictionary:
 		shots.append(entry)
 	var mines: Array = []
 	for m in _mines:
-		mines.append(Vector3(m["pos"].x, m["pos"].y, 1.0 if m.get("lit", false) and m["arm"] > 0.0 else 0.0))
+		mines.append(Vector3(m["pos"].x, m["pos"].y, -1.0 if m["arm"] <= 0.0 else (1.0 if m["lit"] else 0.0)))  # armed, lit or dark
 	return {"s": shots, "m": mines}
 
 
@@ -794,7 +823,7 @@ func apply_state(state: Dictionary, dt: float) -> void:
 			_remote_trail[id] = 0.0
 			var v3: Vector3 = shot["vel"]
 			var flat := Vector2(v3.x, v3.z)
-			_launch_fx(shot["weapon"], shot["pos"] + _game_offset(shot), flat.normalized() if flat.length() > 0.01 else Vector2.UP, false, exhaust)
+			_launch_fx(shot["weapon"], shot["pos"] + _game_offset(shot), flat.normalized() if flat.length() > 0.01 else Vector2.UP, shot["team"], false, exhaust)
 		_place_visual(mi, shot)
 		if shot["missile"]:
 			_remote_trail[id] -= dt
@@ -818,4 +847,4 @@ func apply_state(state: Dictionary, dt: float) -> void:
 		var p: Vector3 = mines[i]
 		var node := _mines[i]["node"] as Node3D
 		node.position = MapWorld.to_3d(p.x, p.y, 0.02)
-		(node.get_node("Lamp") as MeshInstance3D).material_override = _lamp_on if p.z > 0.5 else _lamp_off
+		_light_mine(node, p.z > 0.5, p.z < -0.5)

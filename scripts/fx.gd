@@ -1,4 +1,9 @@
 ## Cheap low-poly effects: explosions, puffs, splashes and muzzle flashes (tweened meshes, no particles).
+##
+## In the Original graphics (`OriginalArt`) `OriginalFx` plays the original's own instead: every blast and splash is told
+## which of its records it is (`record`, a name of data/effects.json), what flies off a building is its own faces, and
+## the rest (dust, sparks, casings, craters, smoke trails, blood) the original doesn't have. What is `played` online is
+## the same in either look, record and all, since each player has their own.
 class_name Fx
 extends Node3D
 
@@ -50,9 +55,15 @@ static func _cube_mesh() -> BoxMesh:
 ## kind of material along with the last material of that kind, and generating it again stalls the frame that needs
 ## it (6–12 ms): any fire, smoke or debris that started after a lull paid that.
 var _keep: Array[Material] = []
+## Plays the original's effects while its graphics are in use, else null.
+var original: OriginalFx
 
 
 func _ready() -> void:
+	if OriginalArt.in_use():
+		original = OriginalFx.new()
+		original.name = "Original"
+		add_child(original)
 	_keep = [_mat(Color.WHITE, false), _mat(Color.WHITE, true), _flame_mat(false), _flame_mat(true), _solid_mat(Color.WHITE)]
 	for m in _keep:
 		m.get_rid()  # a material only makes its shader once something asks for it
@@ -107,27 +118,35 @@ func _blob(at: Vector3, size: float, color: Color, life: float, grow: float, ris
 
 
 func puff(at: Vector3, size: float, color: Color, life: float) -> void:
+	if original:
+		return
 	_blob(at, size, color, life, 2.2, 0.4)
 
 
 ## A missile's back-blast: a hot flash at the launcher's rear and smoke blowing out backwards along `back`.
 func backblast(at: Vector3, back: Vector3) -> void:
+	if original:
+		return
 	_blob(at, 0.35, Color(1.0, 0.8, 0.45, 0.9), 0.12, 1.8, 0.0, true)
 	for i in 4:
 		var jitter := Vector3(randf_range(-0.15, 0.15), randf_range(0.0, 0.15), randf_range(-0.15, 0.15))
 		_blob(at + back * 0.15 * i, 0.3 + i * 0.08, Color(0.85, 0.85, 0.82, 0.75 - i * 0.1), 0.7 + i * 0.12, 2.4, 0.3, false, null, back * (1.0 + i * 0.45) + jitter)
 
 
+## Replays an effect the host `played`: its name and what else it needs, with ":" between.
 func play(kind: String, at: Vector3, scale_: float = 1.0) -> void:
-	match kind:
+	var parts := kind.split(":")
+	match parts[0]:
 		"muzzle":
 			muzzle_flash(at)
 		"explosion":
-			explosion(at, scale_)
+			explosion(at, scale_, parts[1])
 		"big":
-			big_explosion(at)
+			big_explosion(at, parts[1])
 		"splash":
-			splash(at)
+			splash(at, parts[1])
+		"sink":
+			sink(at)
 		"dust":
 			dust(at)
 		"mine":
@@ -136,14 +155,16 @@ func play(kind: String, at: Vector3, scale_: float = 1.0) -> void:
 			scorch(at, scale_)
 		"blood":
 			blood(at, scale_)
-		_:
-			if kind.begins_with("building:"):  # "building:<shape>:<crushed 0/1>"
-				var parts := kind.split(":")
-				building_destruction(at, parts[1], parts.size() > 2 and parts[2] == "1")
+		"building":  # shape, crushed (0/1), team
+			building_destruction(at, parts[1], parts[2] == "1", int(parts[3]))
+		"breakup":  # what, team, heading (64ths of a turn)
+			break_up(at, parts[1], int(parts[2]), int(parts[3]) / 64.0 * TAU)
 
 
 func muzzle_flash(at: Vector3) -> void:
 	played.emit("muzzle", at, 1.0)
+	if original:
+		return
 	_blob(at, 0.6, Color(1.0, 0.85, 0.4, 0.95), 0.12, 1.8, 0.0, true)
 	_flash_light(at, Color(1.0, 0.75, 0.4), 3.0, 5.0, 0.1)
 
@@ -198,9 +219,12 @@ func _ring(at: Vector3, color: Color, from: Vector3, to: Vector3, life: float, s
 	tw.chain().tween_callback(mi.queue_free)
 
 
-func explosion(at: Vector3, scale_: float = 1.0) -> void:
+func explosion(at: Vector3, scale_: float = 1.0, record := "missileObject") -> void:
 	if not _quiet:
-		played.emit("explosion", at, scale_)
+		played.emit("explosion:" + record, at, scale_)
+	if original:
+		original.play(record, at)
+		return
 	_blob(at + Vector3(0, 0.3, 0), 1.2 * scale_, Color(1.0, 0.75, 0.3, 1.0), 0.25, 2.4, 0.3, true)
 	_blob(at + Vector3(0, 0.5, 0), 0.8 * scale_, Color(1.0, 0.95, 0.7, 1.0), 0.12, 2.0, 0.2, true)
 	# Fireball body: lumps round the core, orange and red, rising and burning off.
@@ -224,18 +248,48 @@ func explosion(at: Vector3, scale_: float = 1.0) -> void:
 		_debris(at, Color(0.35, 0.3, 0.25))
 
 
-func big_explosion(at: Vector3) -> void:
-	played.emit("big", at, 2.0)
+func big_explosion(at: Vector3, record := "deathTank") -> void:
+	played.emit("big:" + record, at, 2.0)
+	if original:
+		original.play(record, at)
+		return
 	_quiet = true
-	explosion(at, 2.0)
+	_big_blast(at)
 	_quiet = false
+
+
+func _big_blast(at: Vector3) -> void:
+	explosion(at, 2.0)
 	for i in 6:
 		_debris(at, Color(0.25, 0.25, 0.22))
+
+
+## A shot-down helicopter hits the ground, or a drone is hit (`sub_41B340`, `sub_432C60`): it blows up, and in the
+## original its shape flies apart, facing `heading` as it did. (`sub_41B5D0` would carry the pieces along the way it was
+## going, by a speed that is still 0 when it asks.)
+func break_up(at: Vector3, what: String, team: int, heading: float) -> void:
+	var drone := what == "drone"
+	played.emit("breakup:%s:%d:%d" % [what, team, roundi(heading / TAU * 64.0) & 63], at, 1.2 if drone else 2.0)
+	if original == null:
+		_quiet = true
+		if drone:
+			explosion(at, 1.2)
+		else:
+			_big_blast(at)
+		_quiet = false
+		return
+	original.play("deathTank", at)
+	if not drone and surface_at.is_valid() and surface_at.call(at) == "water":
+		original.play("splashLarge", Vector3(at.x, TerrainView.water_y(), at.z))
+	_original_debris(at, OriginalArt.pieces(what, team), "heliHigh" if drone else "heliLow", 1.0 if drone else Models.VEHICLE_SCALE, heading)
 
 
 ## Mine: a flash, then a column of fire and smoke that keeps burning for the blast's 2.5 s.
 func mine_blast(at: Vector3) -> void:
 	played.emit("mine", at, 1.0)
+	if original:
+		original.play("mine", at)
+		return
 	_quiet = true
 	explosion(at, 1.6)
 	_quiet = false
@@ -250,6 +304,8 @@ func mine_blast(at: Vector3) -> void:
 
 ## Flat ring spreading out on the water surface (vehicle wakes).
 func ripple(at: Vector3, size: float, life: float) -> void:
+	if original:
+		return
 	_ring(at, Color(0.97, 1.0, 1.0, 0.95), Vector3(size * 0.3, 1.5, size * 0.3), Vector3(size, 1.5, size), life, false)
 
 
@@ -272,6 +328,8 @@ static func _scorch_mesh_set() -> Array[Mesh]:
 ## Lasting crater: a dark scorch with a lighter rim of thrown-up dirt, fading after ~25 s (oldest go first).
 func scorch(at: Vector3, size: float) -> void:
 	played.emit("scorch", at, size)  # online clients get the crater too
+	if original:
+		return
 	var meshes := _scorch_mesh_set()
 	var mi := MeshInstance3D.new()
 	mi.mesh = meshes[randi() % meshes.size()]
@@ -296,6 +354,8 @@ static var _casing_mesh: Mesh
 
 ## A spent brass casing flicked out sideways, falling and tumbling.
 func casing(at: Vector3, side: Vector3) -> void:
+	if original:
+		return
 	if _casing_mesh == null:
 		var k := MeshKit.new()
 		k.cylinder(Vector3.ZERO, 0.07, 0.07, 0.24, 6, Color(0.95, 0.75, 0.3))
@@ -317,6 +377,8 @@ func casing(at: Vector3, side: Vector3) -> void:
 ## A building comes down: a low ring of dust rolling outward.
 func dust(at: Vector3) -> void:
 	played.emit("dust", at, 1.0)
+	if original:
+		return
 	for i in 10:
 		var a := TAU * i / 10.0 + randf() * 0.3
 		var start := at + Vector3(cos(a) * 1.2, 0.4, sin(a) * 1.2)
@@ -325,12 +387,27 @@ func dust(at: Vector3) -> void:
 		create_tween().tween_property(cloud, "position", start + Vector3(cos(a) * 2.5, 0.8, sin(a) * 2.5), 1.6).set_ease(Tween.EASE_OUT)
 
 
-func splash(at: Vector3) -> void:
-	played.emit("splash", at, 1.0)
+func splash(at: Vector3, record := "shellWater") -> void:
+	if not _quiet:
+		played.emit("splash:" + record, at, 1.0)
+	if original:
+		original.play(record, at)
+		return
 	_blob(at, 0.6, Color(0.85, 0.95, 1.0, 0.85), 0.5, 2.5, 1.2)
 	for i in 4:
 		var off := Vector3(randf_range(-0.6, 0.6), 0.2, randf_range(-0.6, 0.6))
 		_blob(at + off, 0.35, Color(0.8, 0.92, 1.0, 0.8), 0.6, 1.5, 1.6)
+
+
+## A vehicle goes under.
+func sink(at: Vector3) -> void:
+	played.emit("sink", at, 1.0)
+	if original:
+		original.sink(at)
+		return
+	_quiet = true
+	splash(at)
+	_quiet = false
 
 
 static var _blood_meshes: Array[Mesh] = []
@@ -367,6 +444,8 @@ static func _blood_mesh_set() -> Array[Mesh]:
 ## ground (wider than the flattened tent, streaked outwards), fading after ~30 s.
 func blood(at: Vector3, size: float = 1.25) -> void:
 	played.emit("blood", at, size)  # online clients see it too
+	if original:
+		return
 	var meshes := _blood_mesh_set()
 	var mi := MeshInstance3D.new()
 	mi.mesh = meshes[randi() % meshes.size()]
@@ -506,29 +585,36 @@ static func building_effect(shape: String, crushed := false) -> Dictionary:
 
 ## A building of type `shape` is destroyed at the cell centre `at` (ground level): plays its record's fire, flashes
 ## and debris. Returns the record (the caller plays its sounds), or {}.
-func building_destruction(at: Vector3, shape: String, crushed := false) -> Dictionary:
+func building_destruction(at: Vector3, shape: String, crushed := false, team := 0) -> Dictionary:
 	var e := building_effect(shape, crushed)
 	if e.is_empty():
 		return e
-	played.emit("building:%s:%d" % [shape, int(crushed)], at, 1.0)
+	team = maxi(team, 0)
+	played.emit("building:%s:%d:%d" % [shape, int(crushed), team], at, 1.0)
 	var off: Vector2 = e["offset"]
 	var rec: Dictionary = e["effect"]
 	var fire_at := at + Vector3(off.x * PX, 0, off.y * PX)
-	match e["name"]:
-		"b44c4d8":
-			_fuel_column(fire_at, rec)
-		"b445cf8":
-			_ammo_cookoff(fire_at, rec)
-		_:
-			_record_fire(fire_at, rec)
+	if original:
+		original.play(e["name"], fire_at)
+	else:
+		match e["name"]:
+			"b44c4d8":
+				_fuel_column(fire_at, rec)
+			"b445cf8":
+				_ammo_cookoff(fire_at, rec)
+			_:
+				_record_fire(fire_at, rec)
 	for ev in rec["debris"]:
 		var row := int(ev[1])
 		if row < 0:
 			row = -1 if e["row"] == null else int(e["row"])  # op 17(−1): the building's own table and shape
 		if row < 0:
 			continue
-		var pieces: Array = e["pieces"]
 		var key := str(row)
+		if original:
+			_later(float(ev[0]) * TICK, func() -> void: _original_debris(at, OriginalArt.pieces(shape, team), key))
+			continue
+		var pieces: Array = e["pieces"]
 		var tint := _debris_tint(row)
 		_later(float(ev[0]) * TICK, func() -> void: spawn_debris(at, pieces, key, tint))
 	return e
@@ -705,8 +791,52 @@ func bridge_planks(at: Vector3, vertical: bool, destroyer := Vector2.ZERO) -> in
 		var pos := Vector3(centre, along, 0) if vertical else Vector3(along, centre, 0)
 		var dir := Vector3(signf(centre), 0, 0) if vertical else Vector3(0, signf(centre), 0)
 		var size := Vector3(length, 0.8, 2.0) if vertical else Vector3(2.0, 0.8, length)
-		_add_piece(at, pos, dir, p["push"] + extra, size, Models.WOOD.darkened(rng.randf_range(0.0, 0.25)), script, Vector2(length, 2.0).length())
+		var color := Models.WOOD.darkened(rng.randf_range(0.0, 0.25))
+		var extent := Vector2(length, 2.0).length()
+		if original:
+			var half := length / 2.0
+			var c: Array[Vector3] = [Vector3(1, -half, 0), Vector3(1, half, 0), Vector3(-1, half, 0), Vector3(-1, -half, 0)]
+			if vertical:
+				c = [Vector3(-half, 1, 0), Vector3(half, 1, 0), Vector3(half, -1, 0), Vector3(-half, -1, 0)]
+			_add_face(at, pos, dir, p["push"] + extra, c, PLANK_CEL, 0, script, extent)
+		else:
+			_add_piece(at, pos, dir, p["push"] + extra, size, color, script, extent)
 	return planks.size()
+
+
+const PLANK_CEL := 166
+## What a piece turns into on its way out (op 5, `sub_4286C0`).
+const DISSOLVE_CEL := 1917
+
+
+## Building debris in the Original graphics: the shape's own faces (`OriginalArt.pieces`), each flying as `spawn_debris`
+## has it. `size` and `heading`: a vehicle's.
+func _original_debris(at: Vector3, faces: Array[Dictionary], row: String, size := 1.0, heading := 0.0) -> void:
+	var d := destruction()
+	var scripts: Array = d.get("rows", {}).get(row, [])
+	for f in faces:
+		var cls: int = f["class"]
+		var key = scripts[cls - 1] if cls - 1 < scripts.size() else null
+		if key == null:
+			continue
+		var c: Array[Vector3] = []
+		for p: Vector3 in f["corners"]:
+			c.append(p.rotated(Vector3.BACK, heading) * size)
+		var mid := (c[0] + c[1] + c[2] + c[3]) / 4.0
+		var dir := (mid - (f["from"] as Vector3).rotated(Vector3.BACK, heading) * size).normalized()
+		var extent := c[0].distance_to(c[2])
+		for i in 4:
+			c[i] -= mid
+		_add_face(at, mid, dir, Vector3.ZERO, c, f["cel"], f["row"], d["scripts"][str(key)], extent)
+
+
+## A debris piece that is one of the original's faces: `corners` about its middle, px (z up).
+func _add_face(at: Vector3, pos: Vector3, dir: Vector3, push: Vector3, corners: Array[Vector3], cel: int, row: int, script: Dictionary, extent_px: float) -> void:
+	var mi := MeshInstance3D.new()
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.mesh = OriginalArt.face_mesh(corners, cel, row)
+	add_child(mi)
+	_fly(mi, at, pos, dir, push, script, extent_px, {"corners": corners, "cel": cel, "shown": cel, "row": row})
 
 
 ## Building debris (`sub_417CD0` → `sub_428E30`): one piece per classed face, running its class's script from table
@@ -744,14 +874,21 @@ func _add_piece(at: Vector3, pos: Vector3, dir: Vector3, push: Vector3, size_px:
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.scale = size_px * PX
 	add_child(mi)
+	_fly(mi, at, pos, dir, push, script, extent_px, {"mat": mat, "half_height": size_px.y * 0.5})
+
+
+## Sends a piece off. `look`: what `_place` needs of it, "mat" and "half_height" (px) for a box, or a face's own
+## (`_add_face`).
+func _fly(node: MeshInstance3D, at: Vector3, pos: Vector3, dir: Vector3, push: Vector3, script: Dictionary, extent_px: float, look: Dictionary) -> void:
 	var state := []
 	state.resize((script["ops"] as Array).size())
 	var p := {
-		"node": mi, "mat": mat, "base": at, "script": script, "x": pos.x, "y": pos.y, "z": pos.z,
+		"node": node, "base": at, "script": script, "x": pos.x, "y": pos.y, "z": pos.z,
 		"dir": dir, "push": push, "speed": 0.0, "vz": 0.0, "gravity": false, "yaw": 0.0, "pitch": 0.0,
 		"yaw_rate": 0.0, "pitch_rate": 0.0, "age": 0.0, "state": state, "dead": false, "extent": extent_px,
-		"flat": false, "dissolve": 0.0, "half_height": size_px.y * 0.5,
+		"flat": false, "dissolve": 0.0,
 	}
+	p.merge(look)
 	_pieces.append(p)
 	_run_ops(p, 0)  # `sub_428D00` runs the ops once at spawn
 	_place(p)
@@ -855,6 +992,9 @@ func _run_ops(p: Dictionary, age: int) -> void:
 				if start <= age:
 					var t := age - start
 					p["dissolve"] = clampf(float(t + 1) / maxf(end, 1.0), 0.0, 1.0) if t < end else 1.0
+					if p.has("cel"):
+						p["cel"] = DISSOLVE_CEL + mini(t, end - 1)
+						p["row"] = 0
 			6, 9:
 				if not live:
 					continue
@@ -868,7 +1008,9 @@ func _run_ops(p: Dictionary, age: int) -> void:
 				p["vz"] = maxf(term, p["vz"] - accel)
 				m.z += p["vz"]
 				moved = true
-				if op == 9 and p["z"] + m.z - p["half_height"] <= 0.0:
+				if op == 9 and p.has("corners"):
+					p["dead"] = _settle(p, m.z) and (a4 & 2) != 0
+				elif op == 9 and p["z"] + m.z - p["half_height"] <= 0.0:
 					p["flat"] = true
 					if (a4 & 2) != 0:
 						p["dead"] = true
@@ -898,6 +1040,23 @@ func _run_ops(p: Dictionary, age: int) -> void:
 		p["z"] += m.z
 
 
+## `sub_428980`: a face that has come down to the ground settles onto it, corner by corner. Whether all four lie there.
+static func _settle(p: Dictionary, fall: float) -> bool:
+	var c: Array[Vector3] = p["corners"]
+	var height := float(p["z"]) + fall
+	var under := minf(height, 0.0)
+	height = maxf(height, 0.0)
+	var down := 0
+	for i in 4:
+		c[i].z += under
+		if height + c[i].z < 0.0:
+			c[i].z = -height
+			down += 1
+	if under < 0.0 or down > 0:
+		p["shown"] = -1  # another shape: `_place` makes it
+	return down == 4
+
+
 static func _ease(v: float, target: float, step: float) -> float:
 	var d := target - v
 	return target if absf(d) <= step else v + signf(d) * step
@@ -921,12 +1080,18 @@ func _land(p: Dictionary, flag: int) -> bool:
 		var huge := extent > 40.0
 		name_ = "missileWater" if big else "shellWater"
 		var w := Vector3(at.x, TerrainView.water_y(), at.z)
-		_blob(w, 0.85 if huge else (0.6 if big else 0.35), Color(0.85, 0.95, 1.0, 0.85), 0.45 if huge else 0.4, 2.2, 1.9 if huge else (1.4 if big else 0.8))
+		if original:
+			original.play("splashLarge" if huge else name_, w)
+		else:
+			_blob(w, 0.85 if huge else (0.6 if big else 0.35), Color(0.85, 0.95, 1.0, 0.85), 0.45 if huge else 0.4, 2.2, 1.9 if huge else (1.4 if big else 0.8))
 		ripple(w + Vector3(0, 0.04, 0), 1.9 if huge else (1.4 if big else 0.8), 0.6)
 	else:
 		if surface == "concrete":
 			name_ = "shellConcrete"
-		_blob(at + Vector3(0, 0.1, 0), 0.3, Scenery.dust(Color(0.78, 0.7, 0.58, 0.7)), 0.5, 2.0, 0.3)
+		if original:
+			original.play(name_, at)
+		else:
+			_blob(at + Vector3(0, 0.1, 0), 0.3, Scenery.dust(Color(0.78, 0.7, 0.58, 0.7)), 0.5, 2.0, 0.3)
 	var rec: Dictionary = destruction().get("effects", {}).get(name_, {})
 	for s in rec.get("sounds", []):
 		# A landing piece plays the quiet "Sm" records (SmDirt, SmConcrete at 0xccc, `SoundMix.RECORDS`), not a round's.
@@ -939,6 +1104,11 @@ func _place(p: Dictionary) -> void:
 	var base: Vector3 = p["base"]
 	mi.position = base + Vector3(p["x"] * PX, p["z"] * PX, p["y"] * PX)
 	mi.rotation = Vector3(p["pitch"], -p["yaw"], 0)
+	if p.has("corners"):
+		if p["shown"] != p["cel"]:
+			p["shown"] = p["cel"]
+			mi.mesh = OriginalArt.face_mesh(p["corners"], p["cel"], p["row"])
+		return
 	if p["flat"]:
 		mi.scale.y = maxf(mi.scale.y * 0.7, 0.01)
 	if p["dissolve"] > 0.0:

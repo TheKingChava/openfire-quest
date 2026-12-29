@@ -5,8 +5,8 @@
 ##
 ## The world is the same size in both (8 px to a world unit), so a shape stands where Open Fire's own model would:
 ## `Models` hands out these meshes while the Original graphics are `in_use`, `TerrainView` lays `OriginalGround` for the
-## land and the sea, and `OriginalVehicle` moves a vehicle's parts. What the original draws as sprites (soldiers,
-## drones, the submarine, the flag, rounds, explosions) is still Open Fire's.
+## land and the sea, `OriginalVehicle` moves a vehicle's parts, `OriginalSprites` has what is little more than a picture
+## (soldiers, rounds, mines, the flag, drones, the submarine) and `OriginalFx` plays the explosions.
 ##
 ## Shapes: `OriginalShapes`; x east, y south, z up, in px. A face is a quad with a whole picture (a "cel" of ART.CAR)
 ## stretched over it. Pictures stay palette entries on one sheet (`shaders/original_art.gdshader`), so a team colour the
@@ -35,6 +35,7 @@ const MASK_ENTRY := 10
 const SCORCHES: Array[int] = [274, 412]
 const FACE_TEAM := 0x8
 const FACE_SHADOW := 0x10
+const FACE_PIECE := 0x300
 ## The ground's pictures are cels 0–111, one per ground class.
 const GROUND_CLASSES := 112
 const DEEP_WATER := 2
@@ -46,6 +47,9 @@ const PIT := 92
 ## the green pictures with these repainted. GREEN_BODY is the shade `TeamPalette.body` gives for green.
 const GREEN_RAMP: Array[int] = [79, 89, 98, 170, 171, 172, 173, 174, 175, 177, 178, 179, 180, 181, 182, 183, 184, 185]
 const GREEN_BODY := 180
+## The flags have three shades of their own: the cloth's (105), its light and its dark.
+const FLAG_SHADES: Array[int] = [104, 105, 113]
+const FLAG_CLOTH := 105
 
 ## `sub_402B80`: a house or factory shows other pictures from cell to cell, by the cell's die (`MapWorld.cell_die`): one
 ## of three roofs (face 4), a door on its front and windows on its other walls (faces 1–3: west, east and south), and a
@@ -137,6 +141,8 @@ static var _palette_texture: ImageTexture
 static var _material: ShaderMaterial
 static var _shadow_material: ShaderMaterial
 static var _light_material: ShaderMaterial
+static var _fade_material: ShaderMaterial
+static var _flash_material: ShaderMaterial
 static var _pictures: Texture2DArray
 static var _averages: ImageTexture
 static var _cache := {}
@@ -214,6 +220,10 @@ static func _load() -> bool:
 	_material = _new_material(preload("res://shaders/original_art.gdshader"))
 	_shadow_material = _new_material(preload("res://shaders/original_shadow.gdshader"))
 	_light_material = _new_material(preload("res://shaders/original_light.gdshader"))
+	_fade_material = _new_material(preload("res://shaders/original_fade.gdshader"))
+	_fade_material.render_priority = 1  # over the shadows
+	_flash_material = _new_material(preload("res://shaders/original_flash.gdshader"))
+	_flash_material.render_priority = 2
 	_loaded = true
 	_paint_teams()
 	return true
@@ -340,26 +350,30 @@ static func _paint_teams() -> void:
 		for i in 256:
 			img.set_pixel(i, row, _palette[i])
 	for team in 2:
-		var body := TeamPalette.body(team)
 		for i in GREEN_RAMP:
-			var share := _palette[i].get_luminance() / _palette[GREEN_BODY].get_luminance()
-			var c := Color(body.r * share, body.g * share, body.b * share)
-			# What would go past full goes to the other channels, so a highlight pales instead of stopping short.
-			var over := maxf(maxf(c.r, c.g), c.b) - 1.0
-			if over > 0.0:
-				c = Color(minf(c.r + over, 1.0), minf(c.g + over, 1.0), minf(c.b + over, 1.0))
-			img.set_pixel(i, team + 1, c)
+			img.set_pixel(i, team + 1, _shade(TeamPalette.body(team), i, GREEN_BODY))
+		for i in FLAG_SHADES:
+			img.set_pixel(i, team + 1, _shade(TeamPalette.cloth(team), i, FLAG_CLOTH))
 	if _palette_texture == null:
 		_palette_texture = ImageTexture.create_from_image(img)
 	else:
 		_palette_texture.update(img)
-	for m in [_material, _shadow_material, _light_material]:
+	for m in [_material, _shadow_material, _light_material, _fade_material]:
 		(m as ShaderMaterial).set_shader_parameter("palette", _palette_texture)
+
+
+## `colour` as much lighter or darker as palette entry `entry` is than `base`.
+static func _shade(colour: Color, entry: int, base: int) -> Color:
+	var share := _palette[entry].get_luminance() / _palette[base].get_luminance()
+	var c := Color(colour.r * share, colour.g * share, colour.b * share)
+	# What would go past full goes to the other channels, so a highlight pales instead of stopping short.
+	var over := maxf(maxf(c.r, c.g), c.b) - 1.0
+	return c if over <= 0.0 else Color(minf(c.r + over, 1.0), minf(c.g + over, 1.0), minf(c.b + over, 1.0))
 
 
 ## How a team's faces are drawn: (what is added to their cel, palette row). The original has brown and green pictures;
 ## any other colour is the green ones on the team's own row.
-static func _team_look(team: int) -> Vector2i:
+static func team_look(team: int) -> Vector2i:
 	team = clampi(team, 0, 1)
 	var preset: int = TeamPalette.chosen()[team]
 	return Vector2i(preset, 0) if preset < 2 else Vector2i(1, team + 1)
@@ -393,19 +407,23 @@ class Faces:
 	var corners := PackedVector3Array()
 	var texels := PackedVector2Array()
 	var looks := PackedVector2Array()
+	var colours := PackedColorArray()
 
 
-## A mesh being put together: the faces with pictures, and the shadows, which are blended over what is under them.
+## A mesh being put together: the faces with pictures, the shadows, which are blended over what is under them, and the
+## faces that are fading away.
 class Builder:
 	var solid := Faces.new()
 	var shadows := Faces.new()
+	var fading := Faces.new()
 
-	## `c`: the corners (px, z up) of the picture's top left, top right, bottom right and bottom left.
-	func face(c: Array[Vector3], cel: int, row: int, lift: float, shadow: bool) -> void:
+	## `c`: the corners (px, z up) of the picture's top left, top right, bottom right and bottom left. `strength`: below 1
+	## it fades.
+	func face(c: Array[Vector3], cel: int, row: int, lift: float, shadow: bool, strength := 1.0) -> void:
 		if not OriginalArt._rects.has(cel):
 			return
 		var r := Rect2(OriginalArt._rects[cel] as Rect2i)
-		var into := shadows if shadow else solid
+		var into := shadows if shadow else (solid if strength >= 1.0 else fading)
 		var flat := (c[0] + c[2]).distance_to(c[1] + c[3]) < 0.01
 		var cuts := 1 if flat else CUTS
 		var grid: Array[Vector3] = []
@@ -422,6 +440,7 @@ class Builder:
 					into.corners.append(grid[g.y * (cuts + 1) + g.x])
 					into.texels.append(r.position + r.size * Vector2(g) / cuts)
 					into.looks.append(Vector2(lift, row))
+					into.colours.append(Color(1.0, 1.0, 1.0, strength))
 
 	## A flat rectangle of the ground (px).
 	func flat(rect: Rect2, cel: int, row: int, lift: float) -> void:
@@ -430,7 +449,7 @@ class Builder:
 
 	func commit() -> ArrayMesh:
 		var mesh := ArrayMesh.new()
-		for s: Array in [[solid, OriginalArt._material], [shadows, OriginalArt._shadow_material]]:
+		for s: Array in [[solid, OriginalArt._material], [shadows, OriginalArt._shadow_material], [fading, OriginalArt._fade_material]]:
 			var from: Faces = s[0]
 			if from.corners.is_empty():
 				continue
@@ -439,17 +458,28 @@ class Builder:
 			arrays[Mesh.ARRAY_VERTEX] = from.corners
 			arrays[Mesh.ARRAY_TEX_UV] = from.texels
 			arrays[Mesh.ARRAY_TEX_UV2] = from.looks
+			if from == fading:
+				arrays[Mesh.ARRAY_COLOR] = from.colours
 			mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 			mesh.surface_set_material(mesh.get_surface_count() - 1, s[1])
 		return mesh
+
+
+## The mesh kept under `key`; `fill` puts it together the first time, in the `Builder` it is given.
+static func made(key: String, fill: Callable) -> Mesh:
+	if not _cache.has(key):
+		var b := Builder.new()
+		fill.call(b)
+		_cache[key] = b.commit()
+	return _cache[key]
 
 
 ## Adds a part to `b` in `team`'s colours. `order`: its place in its shape. `opts`, all optional: verts {index: corner}
 ## and cels {face: cel} to use instead, only [faces], at (px, instead of the part's own offset), variant (added to a team
 ## face's cel in place of the team's: 2 is the yellow of a vehicle just hit), leaves (quarter turns, `LEAVES_DRAW`), lift
 ## (nearer the camera by this much more).
-static func _add_part(b: Builder, part: Dictionary, team: int, order: int, opts := {}) -> void:
-	var look := _team_look(team)
+static func add_part(b: Builder, part: Dictionary, team: int, order: int, opts := {}) -> void:
+	var look := team_look(team)
 	if opts.has("variant"):
 		look = Vector2i(opts["variant"], 0)
 	var offset: Vector3 = opts.get("at", part["offset"])
@@ -470,6 +500,11 @@ static func _add_part(b: Builder, part: Dictionary, team: int, order: int, opts 
 			corners.append((moved[i] if moved.has(i) else verts[i]) + offset)
 		var shadow: bool = int(fc["flags"]) & FACE_SHADOW != 0 or _masks.has(cel)
 		b.face(corners, cel, look.y if team_face else 0, opts.get("lift", 0.0) + (LIFT_SHADOW if shadow else LIFT) + LIFT_PART * order + LIFT_FACE * f, shadow)
+
+
+## A part by its address in the American build (`OriginalShapes`).
+static func shape_at(va: int) -> Dictionary:
+	return _bin.part_at(va)
 
 
 static func _shape(name: String) -> Array:
@@ -519,7 +554,7 @@ static func prop(w: MapWorld, col: int, row: int) -> Mesh:
 			var part: Dictionary = parts[i]
 			if part["va"] in OriginalShapes.TURRET_HEADS.values():
 				continue
-			_add_part(b, part, team, i, {"leaves": leaves, "cels": walls if part["draw_fn"] == HOUSE_DRAW else {}})
+			add_part(b, part, team, i, {"leaves": leaves, "cels": walls if part["draw_fn"] == HOUSE_DRAW else {}})
 		_cache[key] = b.commit()
 	return _cache[key]
 
@@ -565,7 +600,7 @@ static func gate(shape: String, team: int, open_px: int) -> Mesh:
 					p[half[0]] = half[1] * (16.0 - open_px)
 					verts[v] = p
 				opts = {"verts": verts, "cels": {half[2]: GATE_OPEN_CEL}}
-			_add_part(b, part, team, i, opts)
+			add_part(b, part, team, i, opts)
 		_cache[key] = b.commit()
 	return _cache[key]
 
@@ -576,7 +611,7 @@ static func turret_head(team: int) -> Mesh:
 	if not _cache.has(key):
 		var b := Builder.new()
 		var part: Dictionary = _heads["tower"]
-		_add_part(b, part, team, 0, {"at": Vector3(0, 0, (part["offset"] as Vector3).z - Models.TURRET_HEAD_Y / PX), "lift": LIFT_TURRET})
+		add_part(b, part, team, 0, {"at": Vector3(0, 0, (part["offset"] as Vector3).z - Models.TURRET_HEAD_Y / PX), "lift": LIFT_TURRET})
 		_cache[key] = b.commit()
 	return _cache[key]
 
@@ -599,7 +634,7 @@ static func _whole(key: String, parts: Array, team: int = 0) -> Mesh:
 	if not _cache.has(key):
 		var b := Builder.new()
 		for i in parts.size():
-			_add_part(b, parts[i], team, i)
+			add_part(b, parts[i], team, i)
 		_cache[key] = b.commit()
 	return _cache[key]
 
@@ -639,7 +674,7 @@ static func pad_door(team: int, side: float) -> Mesh:
 	var key := "pad_door|%d|%d" % [team, int(side)]
 	if not _cache.has(key):
 		var b := Builder.new()
-		var look := _team_look(team)
+		var look := team_look(team)
 		var aside := side * (8.0 - Models.SHAFT_HALF * 0.5 / PX)
 		b.flat(Rect2(DOOR_RECT.position + Vector2(aside, 0), DOOR_RECT.size), DOOR_CELS[0 if side < 0.0 else 1] + look.x, look.y, 0.3)
 		_cache[key] = b.commit()
@@ -651,7 +686,7 @@ static func pad_deck(team: int) -> Mesh:
 	var key := "pad_deck|%d" % team
 	if not _cache.has(key):
 		var b := Builder.new()
-		var look := _team_look(team)
+		var look := team_look(team)
 		b.flat(DECK_RECT, DECK_CEL + look.x, look.y, -0.02)  # up, the pad's striped frame lies over its edge
 		_cache[key] = b.commit()
 	return _cache[key]
@@ -691,6 +726,25 @@ static func pad_light() -> Mesh:
 	return _cache["pad_light"]
 
 
+## A face on its own, `corners` in px (z up); not kept, for one that changes as it falls (`Fx`).
+static func face_mesh(corners: Array[Vector3], cel: int, row: int) -> Mesh:
+	var b := Builder.new()
+	b.face(corners, cel, row, LIFT, _masks.has(cel))
+	return b.commit()
+
+
+## The light an explosion throws for a tick (`OriginalFx`), `width` px across.
+static func flash_mesh(cel: int, width: int) -> Mesh:
+	var key := "flash|%d" % width
+	if not _cache.has(key):
+		var b := Builder.new()
+		b.flat(Rect2(-width / 2.0, -width / 2.0, width, width), cel, 0, 0.0)
+		var mesh := b.commit()
+		mesh.surface_set_material(0, _flash_material)
+		_cache[key] = mesh
+	return _cache[key]
+
+
 # ── vehicles (`OriginalVehicle`) ──────────────────────────────────────────────
 
 
@@ -715,7 +769,7 @@ static func hull(kind: String, team: int, hit := false, fold := 0) -> Mesh:
 		if fold > 0:
 			opts["verts"] = _folded(part, TAIL_VERTS, fold)
 		var b := Builder.new()
-		_add_part(b, part, team, 1, opts)
+		add_part(b, part, team, 1, opts)
 		_cache[key] = b.commit()
 	return _cache[key]
 
@@ -746,7 +800,7 @@ static func _turret_piece(name: String, team: int, hit: bool, only: Array, verts
 		if hit:
 			opts["variant"] = 2
 		var b := Builder.new()
-		_add_part(b, _bin.part_at(OriginalShapes.TANK_TURRET), team, 4, opts)
+		add_part(b, _bin.part_at(OriginalShapes.TANK_TURRET), team, 4, opts)
 		_cache[key] = b.commit()
 	return _cache[key]
 
@@ -758,7 +812,7 @@ static func asv_pod() -> Mesh:
 		for i in POD.size():
 			verts[POD_FIRST + i] = POD[i]
 		var b := Builder.new()
-		_add_part(b, _hull_part("asv"), 0, 4, {"only": [POD_FACE], "verts": verts, "cels": {POD_FACE: POD_LOADED_CEL}})
+		add_part(b, _hull_part("asv"), 0, 4, {"only": [POD_FACE], "verts": verts, "cels": {POD_FACE: POD_LOADED_CEL}})
 		_cache["asv_pod"] = b.commit()
 	return _cache["asv_pod"]
 
@@ -775,7 +829,7 @@ static func jeep_wheels(roll: int, step: int) -> Mesh:
 			var top := i % 4 < 2
 			verts[36 + i] = Vector3((-1.0 if i < 4 else 1.0) * (row[0] if top else row[2]), p.y, row[1] if top else row[3])
 		var b := Builder.new()
-		_add_part(b, part, 0, 2, {"only": JEEP_WHEEL_FACES, "verts": verts, "cels": {9: JEEP_WHEEL_CEL + roll, 10: JEEP_WHEEL_CEL + roll}})
+		add_part(b, part, 0, 2, {"only": JEEP_WHEEL_FACES, "verts": verts, "cels": {9: JEEP_WHEEL_CEL + roll, 10: JEEP_WHEEL_CEL + roll}})
 		_cache[key] = b.commit()
 	return _cache[key]
 
@@ -805,7 +859,7 @@ static func rotor(state: int) -> Mesh:
 				var p: Vector3 = part["verts"][i]
 				verts[i] = Vector3(p.x * 2.0, p.y, p.z)
 		var b := Builder.new()
-		_add_part(b, part, 0, 5, {"variant": state, "verts": verts})
+		add_part(b, part, 0, 5, {"variant": state, "verts": verts})
 		_cache[key] = b.commit()
 	return _cache[key]
 
@@ -820,7 +874,7 @@ static func vehicle_shadow(kind: String, fold := 0) -> Mesh:
 		if heli and fold > 0:
 			opts["verts"] = _folded(part, TAIL_SHADOW_VERTS, fold)
 		var b := Builder.new()
-		_add_part(b, part, 0, 0, opts)
+		add_part(b, part, 0, 0, opts)
 		_cache[key] = b.commit()
 	return _cache[key]
 
@@ -849,7 +903,7 @@ static func wake(kind: String, frame: int, floating := false) -> Mesh:
 			b.face([Vector3(h, -h, 0), Vector3(h, h, 0), Vector3(-h, h, 0), Vector3(-h, -h, 0)], FLOAT_WAKE_AROUND + frame, 0, LIFT, false)
 			b.face([Vector3(h, h, 0), Vector3(h, FLOAT_WAKE_REACH, 0), Vector3(-h, FLOAT_WAKE_REACH, 0), Vector3(-h, h, 0)], FLOAT_WAKE_BEHIND + frame, 0, LIFT, false)
 		else:
-			_add_part(b, _vehicles[kind]["def83"][0], 0, 0, {"variant": frame})
+			add_part(b, _vehicles[kind]["def83"][0], 0, 0, {"variant": frame})
 		_cache[key] = b.commit()
 	return _cache[key]
 
@@ -857,3 +911,35 @@ static func wake(kind: String, frame: int, floating := false) -> Mesh:
 ## What is left of a vehicle: a scorch mark with the pieces on it.
 static func vehicle_wreck(kind: String, team: int) -> Mesh:
 	return _whole("wreck|%s|%d" % [kind, team], _vehicles[kind]["def89" if kind == "helicopter" else "def88"], team)
+
+
+# ── what flies off ────────────────────────────────────────────────────────────
+
+
+## The faces that fly off when `name` breaks up, a building or "helicopter" or "drone" (`sub_428E30`: those with a class
+## in their flags, in the order of `Fx`'s debris table): {class, corners (px from its middle), from (where the piece flies
+## away from), cel, row}.
+static func pieces(name: String, team: int) -> Array[Dictionary]:
+	var parts: Array
+	match name:
+		"helicopter":
+			parts = _vehicles["helicopter"]["def82"]
+		"drone":
+			parts = [_bin.part_at(OriginalShapes.DRONE)]
+		"BNO_AMMO":  # its record throws a shape of its own
+			parts = [_bin.part_at(OriginalShapes.AMMO_DEBRIS)]
+		_:
+			parts = _shape(name)
+	var look := team_look(team)
+	var out: Array[Dictionary] = []
+	for part: Dictionary in parts:
+		for fc: Dictionary in part["faces"]:
+			var kind := (int(fc["flags"]) & FACE_PIECE) >> 8
+			if kind == 0:
+				continue
+			var team_face: bool = int(fc["flags"]) & FACE_TEAM != 0
+			var corners: Array[Vector3] = []
+			for i: int in fc["quad"]:
+				corners.append((part["verts"][i] as Vector3) + part["offset"])
+			out.append({"class": kind, "corners": corners, "from": part["offset"], "cel": int(fc["cel"]) + (look.x if team_face else 0), "row": look.y if team_face else 0})
+	return out

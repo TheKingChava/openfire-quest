@@ -91,6 +91,11 @@ var _next_id := 0
 ## The soldiers' clock, in ticks (the original's `dword_45FE20`): their thinks wait for it.
 var _now := 0
 static var _meshes := {}
+## The dead of the Original graphics (`_lay_out`), gone BODY_TICKS after they were last on a screen.
+var _bodies: Array[Dictionary] = []
+const BODY_TICKS := 120
+## Guest: a swimmer who hasn't moved for this many ticks treads water.
+const SWIM_STILL := 12
 
 
 func setup(p_world: MapWorld, p_projectiles: Projectiles) -> void:
@@ -524,9 +529,13 @@ func _kill(t: Dictionary) -> void:
 	var node: Node3D = t["node"]
 	node.scale = Vector3(1.4, 0.12, 1.4)  # flattened
 	node.rotation.z = randf_range(-0.3, 0.3)
-	var splat := MeshInstance3D.new()
 	# A few splat shapes, built once each, instead of a new mesh per man (the draw still takes one `randi`, as before).
 	var shape := randi() % SPLAT_SHAPES
+	if OriginalArt.in_use():
+		node.visible = false
+		_lay_out(t, shape % OriginalSprites.BODY_KINDS)
+		return
+	var splat := MeshInstance3D.new()
 	if not _splats.has(shape):
 		var k := MeshKit.new()
 		k.blob(Vector3.ZERO, Vector3(0.6, 0.03, 0.5), Color(0.55, 0.06, 0.05), shape, 0.35)
@@ -539,6 +548,31 @@ func _kill(t: Dictionary) -> void:
 	tw.tween_interval(DEATH_SHOW + 2.5)
 	tw.tween_property(splat, "scale", Vector3(0.01, 1, 0.01), 1.5)
 	tw.tween_callback(splat.queue_free)
+
+
+## Original graphics: he lies where he fell until nobody has had him on screen for a while (`sub_433880`); over water
+## there is nothing left of him.
+func _lay_out(t: Dictionary, kind: int) -> void:
+	var p: Vector2 = t["pos"]
+	if world.water_level(p.x, p.y) > 0:
+		return
+	var body := MeshInstance3D.new()
+	body.mesh = OriginalSprites.body(t["team"], kind)
+	body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	body.position = MapWorld.to_3d(p.x, p.y)
+	var eye := VisibleOnScreenNotifier3D.new()
+	eye.aabb = AABB(Vector3(-0.5, 0, -0.5), Vector3.ONE)
+	body.add_child(eye)
+	add_child(body)
+	_bodies.append({"node": body, "eye": eye, "unseen": 0})
+
+
+func _tick_bodies() -> void:
+	for b in _bodies:
+		b["unseen"] = 0 if (b["eye"] as VisibleOnScreenNotifier3D).is_on_screen() else b["unseen"] + 1
+		if b["unseen"] > BODY_TICKS:
+			(b["node"] as Node).queue_free()
+	_bodies = _bodies.filter(func(b: Dictionary) -> bool: return b["unseen"] <= BODY_TICKS)
 
 
 ## Shots: anything from the other side within reach kills (own-team rounds pass through).
@@ -585,6 +619,10 @@ static func forget_meshes() -> void:
 
 
 func _make_soldier(team: int) -> Node3D:
+	if OriginalArt.in_use():
+		var picture := MeshInstance3D.new()
+		picture.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		return picture
 	if not _meshes.has(team):
 		var paint := Models.team_color(team)
 		var skin := Color(0.88, 0.7, 0.53)
@@ -625,6 +663,11 @@ func _make_soldier(team: int) -> Node3D:
 
 
 func _animate_all(dt: float) -> void:
+	if OriginalArt.in_use():
+		_tick_bodies()
+		for t in _troops:
+			_show_picture(t)
+		return
 	for t in _troops:
 		var node: Node3D = t["node"]
 		var p: Vector2 = t["pos"]
@@ -652,6 +695,31 @@ func _animate_all(dt: float) -> void:
 		(limbs[1] as Node3D).rotation.x = -swing
 		(limbs[2] as Node3D).rotation.x = -swing * (1.6 if swim else 0.8)
 		(limbs[3] as Node3D).rotation.x = lerpf(swing * (1.6 if swim else 0.8), -2.4, raised)  # up over the shoulder
+
+
+## The original's picture of a man for his frame and the way he faces. A guest has neither pose nor frame: his pose comes
+## from the state the host sends, and he swims while he gets anywhere.
+func _show_picture(t: Dictionary) -> void:
+	if t["state"] == "dying":
+		return
+	var node := t["node"] as MeshInstance3D
+	var p: Vector2 = t["pos"]
+	var at := MapWorld.to_3d(p.x, p.y)
+	if remote:
+		t["still"] = 0 if node.position.distance_to(at) > 0.001 else t.get("still", 0) + 1
+		var swims := Pose.SWIM if t["still"] < SWIM_STILL else Pose.TREAD  # the host's word doesn't come every tick
+		t["pose"] = {"stand": Pose.STAND, "throw": Pose.THROW, "swim": swims}.get(t["state"], Pose.RUN)
+		if not t.has("frame"):
+			t["frame"] = F6
+		_tick_frame(t)
+	var frame: int = int(t["frame"]) >> 16
+	node.position = at
+	if t["state"] == "swim":
+		node.rotation.y = -t["heading"]
+		node.mesh = OriginalSprites.swimmer(t["team"], clampi(frame, F10 >> 16, F20 >> 16))
+	else:
+		node.rotation.y = 0.0
+		node.mesh = OriginalSprites.soldier(t["team"], t["heading"], clampi(frame, 0, F9 >> 16))
 
 
 # ── network ───────────────────────────────────────────────────────────────────

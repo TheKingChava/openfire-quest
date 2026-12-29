@@ -41,6 +41,8 @@ const SPAWN_HALF := {"tank": Vector2(64, 64), "helicopter": Vector2(64, 64), "je
 const SUB_DWELL := 4.0
 const SUB_FIRE_DELAY := 3.0
 const SUB_SURFACE_TIME := 1.6
+## `dword_449484`, a fifth of a picture a tick.
+const SUB_FRAMES_PER_SEC := 0.2 * 60.0
 const SUB_MISSILE_SPEED := 22.5
 const SUB_MISSILE_PITCH := PI / 3.0
 const SUB_MISSILE_TURN := 26214.0 / 0x400000 * TAU * 60.0
@@ -143,7 +145,7 @@ func _spawn_drone(target: Vehicle) -> void:
 	if p == Vector2.INF:
 		return
 	_next_id += 1
-	var node := Models.drone()
+	var node := _drone_node(1 - target.team)
 	add_child(node)
 	_drones.append({
 		"id": _next_id, "pos": p, "heading": atan2(target.x - p.x, target.z - p.y), "vel": Vector2.ZERO,
@@ -283,7 +285,7 @@ func _strike_drone(pos: Vector3, reach: float, damage: float) -> bool:
 			continue
 		if damage >= KILL_DAMAGE:
 			var p: Vector2 = d["pos"]
-			fx.explosion(MapWorld.to_3d(p.x, p.y, DRONE_ALTITUDE), 1.2)
+			fx.break_up(MapWorld.to_3d(p.x, p.y, DRONE_ALTITUDE), "drone", d["team"], d["heading"])
 			sfx.emit("EXPLDEB", MapWorld.to_3d(p.x, p.y, DRONE_ALTITUDE))
 			(d["node"] as Node).queue_free()
 			_drones.remove_at(i)
@@ -322,7 +324,7 @@ func _update_submarine(dt: float) -> void:
 			_edge[veh] = _edge.get(veh, 0.0) + dt if _out_of_bounds(veh) else 0.0
 			if _edge[veh] >= SUB_DWELL:
 				_edge[veh] = 0.0
-				var node := Models.submarine()
+				var node := _submarine_node()
 				add_child(node)
 				_sub = {"pos": Vector2(veh.x, veh.z) + Vector2(randf_range(-6, 6), randf_range(-6, 6)), "t": 0.0, "phase": "surfacing", "target": veh, "node": node, "missile": {}, "heading": randf() * TAU}
 				sfx.emit("BUBBLES", MapWorld.to_3d(_sub["pos"].x, _sub["pos"].y))
@@ -354,9 +356,7 @@ func _update_submarine(dt: float) -> void:
 func _launch(target: Vehicle) -> void:
 	var p: Vector2 = _sub["pos"]
 	var yaw := atan2(target.x - p.x, target.z - p.y)
-	var node := MeshInstance3D.new()
-	node.mesh = Projectiles.projectile_mesh("turretMissile", 0)
-	node.scale = Vector3.ONE * 1.6
+	var node := _missile_node()
 	add_child(node)
 	_sub["missile"] = {"pos": Vector3(p.x, 1.2, p.y), "yaw": yaw, "pitch": SUB_MISSILE_PITCH, "life": 10.0, "node": node, "trail": 0.0}
 	sfx.emit("LARGEMISSILE", MapWorld.to_3d(p.x, p.y, 1.2))  # weapon 10 fires with the LargeMissle record (weapon table `0x453610` +0x30)
@@ -382,10 +382,7 @@ func _tick_missile(dt: float) -> void:
 	if m["trail"] <= 0.0:
 		m["trail"] = 0.04
 		fx.puff(MapWorld.to_3d(pos.x, pos.z, pos.y), 0.4, Color(0.9, 0.9, 0.88, 0.7), 0.7)
-	var node: MeshInstance3D = m["node"]
-	node.position = MapWorld.to_3d(pos.x, pos.z, pos.y)
-	var gdir := Vector3(dir.x, dir.y, -dir.z)
-	node.look_at(node.position + gdir, Vector3.UP if absf(gdir.y) < 0.99 else Vector3.FORWARD)
+	_place_missile(m["node"], MapWorld.to_3d(pos.x, pos.z, pos.y), Vector3(dir.x, dir.y, -dir.z))
 	# It hits whatever player vehicle it reaches (it is hostile to everyone), or the ground / sea.
 	for v in vehicles:
 		var veh := v as Vehicle
@@ -398,7 +395,11 @@ func _tick_missile(dt: float) -> void:
 
 
 func _end_missile(m: Dictionary, pos: Vector3) -> void:
-	fx.big_explosion(MapWorld.to_3d(pos.x, pos.z, maxf(pos.y, 0.0)))
+	# Its records, by what it met (`sub_434200`); one that ran out in the air bursts as on a vehicle.
+	var on := "Object"
+	if pos.y <= 0.0:
+		on = "Water" if world.water_level(pos.x, pos.z) > 0 else ("Concrete" if world.surface(pos.x, pos.z) == "road" else "Land")
+	fx.big_explosion(MapWorld.to_3d(pos.x, pos.z, maxf(pos.y, 0.0)), "missile" + on)
 	sfx.emit("EXPLLAR", MapWorld.to_3d(pos.x, pos.z, maxf(pos.y, 0.0)))
 	(m["node"] as Node).queue_free()
 	_sub["missile"] = {}
@@ -411,6 +412,9 @@ func _animate(dt: float) -> void:
 	for d in _drones:
 		var node: Node3D = d["node"]
 		var p: Vector2 = d["pos"]
+		if node is OriginalDrone:
+			(node as OriginalDrone).place(MapWorld.to_3d(p.x, p.y, DRONE_ALTITUDE), d["heading"], d["pitch"], d["barrel_pitch"])
+			continue
 		node.position = MapWorld.to_3d(p.x, p.y, DRONE_ALTITUDE + sin(Time.get_ticks_msec() / 300.0 + d["id"]) * 0.15)
 		node.rotation = Vector3(-d["pitch"], -d["heading"], 0)
 		if not d.has("rotors"):
@@ -422,14 +426,54 @@ func _animate(dt: float) -> void:
 		var p: Vector2 = _sub["pos"]
 		var t: float = _sub["t"]
 		var up := clampf(t / SUB_SURFACE_TIME, 0.0, 1.0) if _sub["phase"] != "diving" else 1.0 - clampf(t / SUB_SURFACE_TIME, 0.0, 1.0)
+		if OriginalArt.in_use():
+			# Its pictures bring it up, go round while it lies there, and take it down again (`sub_4053C0`, `sub_405340`).
+			var frame := int(up * OriginalSprites.SUBMARINE_UP) - 1
+			if up >= 1.0:
+				frame += int((t - SUB_SURFACE_TIME) * SUB_FRAMES_PER_SEC) % (OriginalSprites.SUBMARINE_FRAMES - OriginalSprites.SUBMARINE_UP)
+			(node as MeshInstance3D).mesh = OriginalSprites.submarine(frame) if frame >= 0 else null
+			node.position = MapWorld.to_3d(p.x, p.y, 0.0)
+			return
 		node.position = MapWorld.to_3d(p.x, p.y, lerpf(-2.6, TerrainView.water_y() - 0.35, up))
 		node.rotation.y = -_sub["heading"]
+
+
+func _drone_node(team: int) -> Node3D:
+	return OriginalDrone.build(team) if OriginalArt.in_use() else Models.drone()
+
+
+func _submarine_node() -> Node3D:
+	if not OriginalArt.in_use():
+		return Models.submarine()
+	var picture := MeshInstance3D.new()
+	picture.name = "Submarine"
+	picture.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return picture
+
+
+func _missile_node() -> MeshInstance3D:
+	if OriginalArt.in_use():
+		return OriginalRound.build("submarineMissile", 0)
+	var node := MeshInstance3D.new()
+	node.mesh = Projectiles.projectile_mesh("turretMissile", 0)
+	node.scale = Vector3.ONE * 1.6
+	return node
+
+
+## Draws the submarine's missile at `at`, flying along `dir` (world space).
+func _place_missile(node: MeshInstance3D, at: Vector3, dir: Vector3) -> void:
+	if node is OriginalRound:
+		(node as OriginalRound).place(at, dir)
+		fx.original.trail(at, dir)
+		return
+	node.position = at
+	node.look_at(at + dir, Vector3.UP if absf(dir.y) < 0.99 else Vector3.FORWARD)
 
 
 func export_state() -> Dictionary:
 	var ds: Array = []
 	for d in _drones:
-		ds.append([d["id"], d["pos"], d["heading"], d["pitch"], d.get("team", -1)])
+		ds.append([d["id"], d["pos"], d["heading"], d["pitch"], d.get("team", -1), d["barrel_pitch"]])
 	var sub: Array = []
 	if not _sub.is_empty():
 		var m: Dictionary = _sub["missile"]
@@ -446,13 +490,14 @@ func apply_state(state: Dictionary) -> void:
 		seen[e[0]] = true
 		var d: Dictionary = by_id.get(e[0], {})
 		if d.is_empty():
-			d = {"id": e[0], "node": Models.drone()}
+			d = {"id": e[0], "node": _drone_node(e[4])}
 			add_child(d["node"])
 			_drones.append(d)
 		d["pos"] = e[1]
 		d["heading"] = e[2]
 		d["pitch"] = e[3]
-		d["team"] = e[4] if e.size() > 4 else -1
+		d["team"] = e[4]
+		d["barrel_pitch"] = e[5]
 	for i in range(_drones.size() - 1, -1, -1):
 		if not seen.has(_drones[i]["id"]):
 			(_drones[i]["node"] as Node).queue_free()
@@ -466,21 +511,22 @@ func apply_state(state: Dictionary) -> void:
 			_sub = {}
 		return
 	if _sub.is_empty():
-		_sub = {"node": Models.submarine()}
+		_sub = {"node": _submarine_node()}
 		add_child(_sub["node"])
 	_sub["pos"] = s[0]
 	_sub["phase"] = s[1]
 	_sub["t"] = s[2]
 	_sub["heading"] = s[3]
 	if s[4] != null:
-		if not _sub.has("mnode"):
-			var mn := MeshInstance3D.new()
-			mn.mesh = Projectiles.projectile_mesh("turretMissile", 0)
-			mn.scale = Vector3.ONE * 1.6
-			add_child(mn)
-			_sub["mnode"] = mn
 		var mp: Vector3 = s[4]
-		(_sub["mnode"] as Node3D).position = MapWorld.to_3d(mp.x, mp.z, mp.y)
+		var at := MapWorld.to_3d(mp.x, mp.z, mp.y)
+		if not _sub.has("mnode"):
+			_sub["mnode"] = _missile_node()
+			(_sub["mnode"] as Node3D).position = at - Vector3(0, 1, 0)  # it leaves going up
+			add_child(_sub["mnode"])
+		var last := (_sub["mnode"] as Node3D).position
+		if last.distance_to(at) > 0.01:
+			_place_missile(_sub["mnode"], at, last.direction_to(at))
 	elif _sub.has("mnode"):
 		(_sub["mnode"] as Node).queue_free()
 		_sub.erase("mnode")

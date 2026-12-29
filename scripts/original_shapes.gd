@@ -30,12 +30,16 @@ const VEHICLE_KINDS := ["tank", "jeep", "asv", "helicopter"]
 const TURRET_HEADS := {"tower": 0x453E80, "largeTower": 0x453EE0}
 
 ## Parts drawn by code of their own, outside the tables: the tank's turret, the lone folded rotor blade, the
-## helicopter's shadow and its rotor's (whole, one blade), and what a wrecked bridge span leaves toward its neighbours.
+## helicopter's shadow and its rotor's (whole, one blade), what a wrecked bridge span leaves toward its neighbours, the
+## drone and its shadow, and what flies off an ammo dump.
 const TANK_TURRET := 0x446658
 const ROTOR_BLADE := 0x448360
 const HELI_SHADOW := 0x448B78
 const ROTOR_SHADOW := 0x448A48
 const ROTOR_BLADE_SHADOW := 0x448A00
+const DRONE := 0x4532E0
+const DRONE_SHADOW := 0x453390
+const AMMO_DEBRIS := 0x445BF0
 const BRIDGE_STUBS := {"H1": 0x445448, "H2": 0x445490, "H3": 0x445400, "V1": 0x445520, "V2": 0x445568, "V3": 0x4454D8}
 
 ## The addresses in this file, and the draw functions `OriginalArt` knows parts by, are those of the American build
@@ -47,6 +51,7 @@ const EUROPEAN := {
 	0x4029E0: 0x41F3B0, 0x402840: 0x41F210, 0x402B80: 0x41F550,  # the draw functions and the hook
 	0x437170: 0x4175A0, 0x4371E0: 0x417610, 0x437250: 0x417680, 0x4372C0: 0x4176F0,  # the gates' halves
 	0x453E80: 0x441840, 0x453EE0: 0x4418A0,  # the towers' guns
+	0x4532E0: 0x455680, 0x453390: 0x455730, 0x445BF0: 0x44A610,  # the drone, the ammo dump's pieces
 	0x446658: 0x44CCB0, 0x448360: 0x44E9B8, 0x448B78: 0x44F1D0, 0x448A48: 0x44F0A0, 0x448A00: 0x44F058,
 	0x445448: 0x449E68, 0x445490: 0x449EB0, 0x445400: 0x449E20, 0x445520: 0x449F40, 0x445568: 0x449F88, 0x4454D8: 0x449EF8,
 }

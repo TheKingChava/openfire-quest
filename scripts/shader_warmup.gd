@@ -77,6 +77,13 @@ func _ready() -> void:
 		plane.material = OriginalGround.material()
 		ground.mesh = plane
 		_place(ground, Vector3(6, 0, 3))
+		var fire := OriginalFx.records()["deathTank"] as Dictionary
+		var late := MeshInstance3D.new()  # a fireball that fades
+		late.mesh = OriginalFx.picture("deathTank", 0, int(1.0 + float(fire["rate"]) * (int(fire["ticks"]) - 2)))
+		_place(late, Vector3(6, 0, -3))
+		var flash := MeshInstance3D.new()
+		flash.mesh = OriginalArt.flash_mesh(OriginalFx.FLASH_CEL, 32)
+		_place(flash, Vector3(-6, 0, -3))
 
 
 func _place(node: Node3D, offset: Vector3) -> void:

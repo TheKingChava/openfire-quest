@@ -290,7 +290,7 @@ func start(entry: Dictionary, p_mode: int = Mode.SOLO) -> bool:
 		seats.append(seat)
 
 	for team in 2:
-		var flag := {"building": Vector2i(-1, -1), "state": "none", "pos": Vector2.ZERO, "carrier": -1, "node": _make_flag(team), "relocations": 0, "seen": {}, "water_sec": 0.0, "last_dry": Vector2.INF}
+		var flag := {"building": Vector2i(-1, -1), "state": "none", "pos": Vector2.ZERO, "carrier": -1, "node": _make_flag(team), "frame": 0.0, "relocations": 0, "seen": {}, "water_sec": 0.0, "last_dry": Vector2.INF}
 		var candidates: Array = world.flag_buildings[team]
 		# Decoys (`updateFlagDecoys`): the flag may move to another house up to ⌊houses / 2⌋ times.
 		flag["relocations"] = floori(candidates.size() / 2.0)
@@ -575,7 +575,7 @@ func _spawn_vehicle(seat: Seat, kind: String) -> Vehicle:
 		v.destroyed.connect(_on_destroyed.bind(seat))
 		v.crashed.connect(func(w: Vehicle) -> void:
 			# The falling wreck hits the ground: a second explosion (`Game.ts` wreck landing).
-			fx.big_explosion(MapWorld.to_3d(w.x, w.z, 0.2))
+			fx.break_up(MapWorld.to_3d(w.x, w.z, 0.2), "helicopter", w.team, w.heading)
 			_sfx_all("EXPLLAR", MapWorld.to_3d(w.x, w.z, 0.2))
 			_shake_near(Vector2(w.x, w.z), 0.9))
 		# Its own sounds (reload, servo, tyres, out of ammo…) are where it is, for every ear near (`Audio.play`).
@@ -957,15 +957,19 @@ func _grenade_target(spec: Dictionary) -> Vector2:
 	return here + Vector2(sin(yaw), cos(yaw)) * (48 + randi() % 15) / MapWorld.PX_PER_WORLD
 
 
+## The original's blast for each vehicle (`off_44DE28`, data/effects.json).
+const DEATH_RECORD := {"tank": "deathTank", "helicopter": "deathTank", "jeep": "deathJeep", "asv": "deathAsv"}
+
+
 func _on_destroyed(v: Vehicle, seat: Seat) -> void:
 	seat.lives[v.kind] = maxi(0, seat.lives[v.kind] - 1)
 	seat.lost += 1
 	var at := MapWorld.to_3d(v.x, v.z, v.altitude)
 	if v.drowned:
-		fx.splash(at)
+		fx.sink(at)
 		_sfx_all("BUBBLES", at)  # drowning is silent apart from the bubbles
 	else:
-		fx.big_explosion(at)
+		fx.big_explosion(at, DEATH_RECORD[v.kind])
 		if v.altitude <= 0.0:
 			fx.scorch(at, 2.2)
 		_sfx_all("BOOM" if v.kind == "jeep" else "EXPLDEB", at)
@@ -1000,7 +1004,7 @@ func _play_destruction(col: int, row: int) -> void:
 	if shape == "":
 		return
 	var c := world.cell_center(col, row)
-	var e := fx.building_destruction(MapWorld.to_3d(c.x, c.y, 0.0), shape, world.took_crush(col, row))
+	var e := fx.building_destruction(MapWorld.to_3d(c.x, c.y, 0.0), shape, world.took_crush(col, row), world.cell_owner(col, row))
 	if e.is_empty():
 		return
 	var rec: Dictionary = e["effect"]
@@ -1249,6 +1253,9 @@ func _update_flags() -> void:
 
 
 func _place_flag_nodes() -> void:
+	if OriginalArt.in_use():
+		_place_original_flags()
+		return
 	_wave_flags()
 	for team in 2:
 		var flag := flags[team]
@@ -1280,6 +1287,30 @@ func _place_flag_nodes() -> void:
 					_mount_flag(flag, true)
 			_:
 				node.visible = false
+
+
+## The same in the original's pictures (`OriginalSprites.flag`), which wave a picture at a time (`sub_4195A0`): on the
+## ground always facing the camera, on a jeep turned along it, 2 px down from where the jeep's own shape starts.
+func _place_original_flags() -> void:
+	for team in 2:
+		var flag := flags[team]
+		var node := flag["node"] as MeshInstance3D
+		var carrier: Seat = seats[flag["carrier"]] if flag["state"] == "carried" and flag["carrier"] >= 0 and flag["carrier"] < seats.size() else null
+		var v := carrier.vehicle if carrier else null
+		node.visible = flag["state"] == "ground" or v != null
+		if not node.visible:
+			flag["frame"] = 0.0  # it starts over
+			continue
+		flag["frame"] = OriginalSprites.flag_step(flag["frame"], v == null or v.drive_speed > 0.0)
+		node.mesh = OriginalSprites.flag(team, int(flag["frame"]), v != null)
+		if v == null:
+			node.transform = Transform3D(Basis.IDENTITY, MapWorld.to_3d(flag["pos"].x, flag["pos"].y, 0.0))
+			continue
+		var size := Models.VEHICLE_SCALE
+		var spot := Vector3(FLAG_MOUNT.x, -2.0 / MapWorld.PX_PER_WORLD, FLAG_MOUNT.y) * size
+		node.position = v.position + spot.rotated(Vector3.UP, -v.heading)
+		node.scale = Vector3.ONE * size
+		node.rotation.y = rotate_toward(node.rotation.y, -_flag_heading(v.heading), FLAG_TURN)
 
 
 ## Where a jeep carries a flag: right and back of its middle (`dword_447F00`: 3.75, 6.75 px), before the model's scale,
@@ -1323,6 +1354,11 @@ static func _flag_heading(heading: float) -> float:
 
 
 func _make_flag(team: int) -> Node3D:
+	if OriginalArt.in_use():
+		var picture := MeshInstance3D.new()
+		picture.name = "Flag%d" % team
+		picture.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		return picture
 	var n := Node3D.new()
 	n.name = "Flag%d" % team
 	var pole := MeshKit.new()
@@ -2085,6 +2121,7 @@ func _client_frame(dt: float) -> void:
 		flags[team]["pos"] = fd["p"]
 		flags[team]["carrier"] = fd["c"]
 	_place_flag_nodes()
+	projectiles.vehicles = seats.map(func(s: Seat) -> Vehicle: return s.vehicle).filter(func(v: Vehicle) -> bool: return v != null)
 	projectiles.apply_state(snap["proj"], dt)
 	turrets.apply_state(snap["tur"])
 	troops.apply_state(snap.get("tr", []))
@@ -2245,8 +2282,9 @@ func net_fx(kind: String, at: Vector3, scale_: float) -> void:
 	if _late(net_fx.bind(kind, at, scale_)):
 		return
 	fx.play(kind, at, scale_)
-	if kind == "big" or scale_ >= 1.5:
-		_shake_near(Vector2(at.x, -at.z), 1.0 if kind == "big" else 0.6)
+	var big := kind.begins_with("big:") or kind.begins_with("breakup:helicopter")
+	if big or scale_ >= 1.5:
+		_shake_near(Vector2(at.x, -at.z), 1.0 if big else 0.6)
 
 
 @rpc("authority", "call_remote", "reliable")
