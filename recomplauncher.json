@@ -15,11 +15,12 @@
     }
   ],
   "start": {
-    "program": ["RFire.exe", "Open Fire.exe", "Open Fire.app", "OpenFire.x86_64"],
-    "args": ["--log-file", "{data}/logs/godot.log", "--", "--play", "--no-update-check"]
+    "program": ["RFire.exe", "Open Fire.app", "OpenFire.x86_64"],
+    "args": ["--log-file", "{data}/logs/godot.log", "--", "--play", "--no-update-check"],
+    "opens": "game"
   },
   "prepare": {
-    "program": ["RFire.exe", "Open Fire.exe", "Open Fire.app", "OpenFire.x86_64"],
+    "program": ["RFire.exe", "Open Fire.app", "OpenFire.x86_64"],
     "args": ["--headless", "--log-file", "{data}/logs/setup.log", "--", "--prepare", "--game={input:game}"],
     "label": "Maps, sounds, music and films from your CD",
     "done": ["{data}/original/original.json"],
@@ -98,5 +99,6 @@
   ],
   "saves": ["{data}/progress.json", "{data}/maps"],
   "folders": { "logs": [{ "path": "{data}/logs" }], "game": [{ "path": "{data}/original" }] },
-  "exit_codes": { "0": "ok" }
+  "exit_codes": { "0": "ok" },
+  "system": { "linux": { "glibc": "2.34" }, "macos": { "version": "11" } }
 }
