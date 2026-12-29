@@ -29,6 +29,7 @@ static func team_color(team: int) -> Color:
 ## Drop every cached mesh (team meshes are keyed by team number, so they go stale when the colours change).
 static func forget_meshes() -> void:
 	_cache.clear()
+	OriginalArt.forget_meshes()
 
 
 static func _rot_y(a: float) -> Basis:
@@ -53,6 +54,8 @@ static func _rot_z(a: float) -> Basis:
 ## Node with child meshes; tank/asv carry a "Turret" node, the helicopter "Rotor" and "TailRotor", the jeep "Wheels"
 ## and "Driver".
 static func vehicle(kind: String, team: int) -> Node3D:
+	if OriginalArt.in_use():
+		return OriginalVehicle.build(kind, team)
 	var root := vehicle_scene(kind, team).instantiate() as Node3D
 	# The rotor blur fades its own material with the rotor's speed (`Vehicle`): one each.
 	var blur := root.find_child("Blur", true, false) as MeshInstance3D
@@ -90,6 +93,8 @@ static func vehicle_scene(kind: String, team: int) -> PackedScene:
 ## ASV leaves track and pod pieces, the helicopter (27 × 54 px, from its nose back) its boom, rotor blades and red
 ## fin along its length. In the vehicle's own units: draw it `VEHICLE_SCALE` larger, like the vehicle.
 static func vehicle_wreck(kind: String, team: int) -> Mesh:
+	if OriginalArt.in_use():
+		return OriginalArt.vehicle_wreck(kind, team)
 	var key := "wreck|%s|%d" % [kind, team]
 	if _cache.has(key):
 		return _cache[key]
@@ -2510,7 +2515,9 @@ static func turret_head(team: int) -> Node3D:
 	head.name = "TurretHead"
 	var mi := MeshInstance3D.new()
 	mi.name = "Head"
-	mi.mesh = _turret_head_mesh(team)
+	mi.mesh = OriginalArt.turret_head(team) if OriginalArt.in_use() else _turret_head_mesh(team)
+	if OriginalArt.in_use():
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	head.add_child(mi)
 	return head
 
@@ -2667,6 +2674,8 @@ static func submarine() -> Node3D:
 ## One half of the bunker pad's hatch (half the opening, its seam side at local +x for the left half, −x for the
 ## right), with its half of the lock plate. The halves slide apart under the frame for the lift (`TerrainView`).
 static func pad_door(team: int, side: float = -1.0, lit: bool = false) -> Mesh:
+	if OriginalArt.in_use():
+		return OriginalArt.pad_door(team, side)
 	var key := "pad_door|%d|%d|%s" % [team, int(side), lit]
 	if not _cache.has(key):
 		var k := MeshKit.new()
@@ -2679,6 +2688,8 @@ static func pad_door(team: int, side: float = -1.0, lit: bool = false) -> Mesh:
 ## deck cels 829 and 830 are the hatch's picture, the one face of the record `0x455680` that `sub_437A10` draws at
 ## the lift's height with the vehicle on it). Up, it lies where the shut hatch does and is it.
 static func pad_deck(team: int, lit: bool = false) -> Mesh:
+	if OriginalArt.in_use():
+		return OriginalArt.pad_deck(team)
 	var key := "pad_deck|%d|%s" % [team, lit]
 	if not _cache.has(key):
 		var k := MeshKit.new()

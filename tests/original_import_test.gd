@@ -1,6 +1,7 @@
 ## OriginalImport brings a made-up disc (`disc_fixture.gd`) into a scratch data folder in the game's layout (lower-case
 ## maps, upper-case sound names, the film's frames), writes the manifest, and GamePaths switches to it; a SCORE.WAV that
-## isn't the original's is skipped, not cut up wrong; a failed import leaves the copy in use alone.
+## isn't the original's is skipped, not cut up wrong, and so is art the Original graphics can't be drawn from; a copy
+## read before there were any gets that art from its disc; a failed import leaves the copy in use alone.
 ## With RF_DISC set to a real Return Fire CD (folder, .iso, .cue or .zip) it imports that too and checks the counts.
 ##   Godot --headless --path . -s tests/original_import_test.gd
 ##   RF_DISC="$HOME/Downloads/RFIRE US.iso" Godot --headless --path . -s tests/original_import_test.gd
@@ -65,6 +66,17 @@ func _initialize() -> void:
 			_check(wrong == 0, "its pixels are Art.car's, colour 0 clear (%d wrong)" % wrong)
 		_check(ArtCar.sprite("not an art file".to_ascii_buffer(), 2161) == null, "ArtCar turns down a file that isn't one")
 		_check(int(m.get("icons", 0)) == 4, "the manifest counts the icons: %s" % m)
+		# The Original graphics' files: this disc's aren't the original's. A copy read before there were any takes them
+		# from its disc, if that is still where it was.
+		_check(m.get("art") == false and not DirAccess.dir_exists_absolute(o.path_join("art")), "art that isn't the original's stays out")
+		_check(OriginalImport.art_state() == OriginalImport.Art.UNKNOWN, "and the Original graphics can't be had")
+		m.erase("art")
+		_manifest(m)
+		_check(OriginalImport.art_state() == OriginalImport.Art.FETCH, "an older copy may still get them from its disc")
+		_check(not OriginalImport.fetch_art() and OriginalImport.art_state() == OriginalImport.Art.UNKNOWN, "not from this one, though")
+		m["source"] = disc + " gone"
+		_manifest(m)
+		_check(OriginalImport.art_state() == OriginalImport.Art.LOCATE and not OriginalImport.fetch_art(), "with its disc gone it has to be picked again")
 
 		# A failed import (nothing to read) keeps the copy that works.
 		var empty := _dir.path_join("empty")
@@ -91,6 +103,10 @@ func _initialize() -> void:
 	quit(0 if failures.is_empty() else 1)
 
 
+func _manifest(m: Dictionary) -> void:
+	FileAccess.open(GamePaths.original_dir().path_join(OriginalImport.MANIFEST), FileAccess.WRITE).store_string(JSON.stringify(m))
+
+
 func _real_disc(path: String) -> void:
 	var r := DiscReader.open(path)
 	_check(r != null, "the real disc opens (%s)" % DiscReader.last_error)
@@ -99,8 +115,9 @@ func _real_disc(path: String) -> void:
 	var imp := OriginalImport.new(r, path)
 	_check(imp.run(), "the real disc imports (%s)" % imp.error)
 	r.close()
-	_check(imp.counts == {"maps": 204, "sounds": 40, "music": OriginalImport.MUSIC.size(), "films": 7, "stills": 3, "icons": 4}, "all of it comes in: %s" % imp.counts)
+	_check(imp.counts == {"maps": 204, "sounds": 40, "music": OriginalImport.MUSIC.size(), "films": 7, "stills": 3, "icons": 4, "art": true}, "all of it comes in: %s" % imp.counts)
 	GamePaths.refresh()
+	_check(OriginalImport.art_state() == OriginalImport.Art.HERE, "with the Original graphics' files")
 	var tank := ResourceLoader.load(GamePaths.sound_dir().path_join("music/tank.res")) as AudioStreamWAV
 	_check(tank != null and absf(tank.get_length() - 417.56) < 0.1, "the tank music is Mars, 417.6 s")
 	_check(tank != null and tank.loop_mode == AudioStreamWAV.LOOP_FORWARD, "and it loops")

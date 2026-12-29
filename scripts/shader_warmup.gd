@@ -1,6 +1,6 @@
 ## Draws one of everything a match shows for the first time, out of sight behind the title screen: explosions, smoke,
 ## flames, debris, splashes, blood, scorch marks, every kind of round and its shadow, a mine, track marks, a wreck, a
-## vehicle's hit flash and lift clip. The first time a machine draws a kind of material (fresh install, new driver,
+## vehicle's hit flash and lift clip, and what the Original graphics are drawn with if they are picked. The first time a machine draws a kind of material (fresh install, new driver,
 ## cleared cache), Godot builds its shader pipelines in that frame: about 0.8 s, so the first explosion of a session
 ## froze the match. Here it happens behind the menus instead.
 ##
@@ -67,6 +67,16 @@ func _ready() -> void:
 	var marks := TrackMarks.new()
 	add_child(marks)
 	marks.stamp(SPOT.x, -SPOT.z, 0.0, 0.6, 0.3, 1.0)
+	if OriginalArt.prepare():
+		_place(OriginalVehicle.build("tank", 0), Vector3(-6, 0, 0))  # its shadow too
+		var light := MeshInstance3D.new()
+		light.mesh = OriginalArt.pad_light()
+		_place(light, Vector3(6, 0, 0))
+		var ground := MeshInstance3D.new()
+		var plane := PlaneMesh.new()
+		plane.material = OriginalGround.material()
+		ground.mesh = plane
+		_place(ground, Vector3(6, 0, 3))
 
 
 func _place(node: Node3D, offset: Vector3) -> void:

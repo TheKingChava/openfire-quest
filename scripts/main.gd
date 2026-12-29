@@ -18,6 +18,7 @@
 ##   --screen=newgame|highscores|achievements|maps|controls|display|settings|online|join|editor|credits|intro  open that menu screen
 ##   (also solosetup|hotseatsetup|cpusetup|hostsetup: the match setup before the map list)
 ##   --level=<n>       with a map list screen (maps, hotseatmaps, cpumaps): open that tab (0: ★ Random, -1: Add-ons)
+##   --graphics=<key>  play this run in those graphics (original, openfire), whatever Configure → Screen says
 ##   --scenery=<key>   play this run in that scenery (tropical, winter), whatever Configure → Screen says
 ##   --cycle           play this run with the day-night cycle on, whatever Configure → Screen says
 ##   --time=<seconds>  with the cycle on, and held at that second of its 600 (0 morning, 120 noon, 375 dusk, 480 night)
@@ -64,6 +65,11 @@ const AI_LEVELS := ["easy", "normal", "hard"]
 const CEASEFIRE_MIN := [0, 1, 3, 5, 10]
 const VEHICLE_NAMES := {"tank": "Tanks", "jeep": "Jeeps", "asv": "ASVs", "heli": "Helicopters"}
 const LAMP_RED := Color8(255, 74, 58)
+
+## Fetching the Original graphics' files from the player's disc (`_pick_graphics`).
+var _art_thread: Thread
+## The disc was there but couldn't be read.
+var _art_unread := false
 
 var _maps: Array = []
 var _args := {}
@@ -175,6 +181,8 @@ func _ready() -> void:
 		_level = int(_args["level"])
 	if _args.has("scenery"):
 		Scenery.forced = _args["scenery"]
+	if _args.has("graphics"):
+		OriginalArt.forced = _args["graphics"]
 	if _args.has("camera"):
 		FollowCamera.forced = FollowCamera.STYLE_ORIGINAL if _args["camera"] == "original" else FollowCamera.STYLE_OPEN_FIRE
 	if _args.has("cycle") or _args.has("time") or _args.has("day-length"):
@@ -570,6 +578,8 @@ func _scroll_keys(e: InputEvent, bar: ScrollBar, on: Control) -> void:
 
 
 func _exit_tree() -> void:
+	if _art_thread:
+		_art_thread.wait_to_finish()
 	Audio.finish_warm_up()
 	Progress.flush()
 	if _backdrop and not _backdrop.is_inside_tree():
@@ -577,6 +587,7 @@ func _exit_tree() -> void:
 
 
 func _ensure_backdrop() -> void:
+	OriginalArt.use(false)  # the original's shapes are drawn to be seen from the south, not circled
 	if _menu_audio == null:
 		# Title music: the original's drum roll (DRUMS.WAV), then Dies Irae over the menus; gone with the flyover.
 		_menu_audio = Audio.new()
@@ -1756,6 +1767,7 @@ func _match_summary(parent: VBoxContainer, entry: Dictionary) -> void:
 func _show_editor() -> void:
 	_clear_screen()
 	_park_backdrop()
+	OriginalArt.use(false)
 	RecompAchievements.now_playing("Building a map")
 	if _editor == null:
 		_editor = MapEditor.new()
@@ -1849,7 +1861,7 @@ func _show_settings(section: String = "") -> void:
 func _setting(v: VBoxContainer, label: String, control: Control, tip: String = "") -> void:
 	var cell := HBoxContainer.new()
 	cell.add_child(control)
-	var row := MenuParts.table_row([MenuParts.line(label, 19), cell], [1.0, 2.2], false, 9)
+	var row := MenuParts.table_row([MenuParts.line(label, 19), cell], [1.0, 2.2], false, 6.0 if _settings_section == "screen" else 9.0)  # (nine rows in Screen)
 	row.tooltip_text = tip
 	v.add_child(row)
 
@@ -1964,21 +1976,39 @@ func _build_display(v: VBoxContainer) -> void:
 		Display.SHADOWS.find(Display.shadows()), func(i: int) -> void: Display.set_shadows(Display.SHADOWS[i], root), 16, "shadows"),
 		"Medium and Low have softer edges, drawn more simply: for slower machines.")
 	_setting(v, "Vertical sync", _on_off(Display.vsync(), func(on: bool) -> void: Display.set_vsync(on, root), "vsync"))
+	# The graphics: the original's have one look, so the scenery and the time of day under them are Open Fire's own.
+	var original_art := OriginalArt.wanted()
+	var graphics := MenuParts.chips(["Open Fire", "Original"], 1 if original_art or _art_thread else 0, _pick_graphics, 16, "graphics")
+	var graphics_tip := "Original: the battlefield in the 1996 game's own art, read from your copy. Yours alone, online too. From the next match."
+	if _art_thread:
+		graphics_tip = "Reading the original's art from your Return Fire copy…"
+	elif OriginalImport.art_state() == OriginalImport.Art.UNKNOWN:
+		graphics_tip = "Original can't be drawn from your Return Fire copy: its art is another version's."
+	elif OriginalImport.art_state() == OriginalImport.Art.LOCATE or _art_unread:
+		graphics_tip = "Original needs your Return Fire copy once more: press LOCATE in the launcher and pick it again."
+	for c in graphics.get_children():
+		(c as BaseButton).disabled = _art_thread != null or OriginalImport.art_state() >= OriginalImport.Art.LOCATE
+	_setting(v, "Graphics", graphics, graphics_tip)
 	# The scenery: the title's backdrop takes it at once; a match under way keeps the one it was built in.
 	var sceneries: Array = Scenery.keys()
-	_setting(v, "Scenery", MenuParts.chips(sceneries.map(func(k: String) -> String: return Scenery.title(k)), sceneries.find(Scenery.wanted()),
+	var scenery_chips := MenuParts.chips(sceneries.map(func(k: String) -> String: return Scenery.title(k)), sceneries.find(Scenery.wanted()),
 		func(i: int) -> void:
 			Progress.set_setting("scenery", sceneries[i])
 			if _game == null:
-				_ensure_backdrop(), 16, "scenery"),
+				_ensure_backdrop(), 16, "scenery")
+	_setting(v, "Scenery", scenery_chips, "The Original graphics have the one scenery." if original_art else
 		"The look of the land, yours alone: the map and the rules are the same in all of them. From the next match.")
 	# The day-night cycle: light only, so a match under way takes it at once.
-	_setting(v, "Time of day", MenuParts.chips(["Day", "Cycle"], 1 if Daylight.wanted() else 0,
+	var time_chips := MenuParts.chips(["Day", "Cycle"], 1 if Daylight.wanted() else 0,
 		func(i: int) -> void:
 			Progress.set_setting("time_of_day", Daylight.CYCLE if i == 1 else Daylight.DAY)
 			if _game:
-				_game.set_daylight(Daylight.wanted()), 16, "time_of_day"),
+				_game.set_daylight(Daylight.wanted()), 16, "time_of_day")
+	_setting(v, "Time of day", time_chips, "It is always day in the Original graphics." if original_art else
 		"Cycle: dusk, a moonlit night and dawn pass over the match, a day in ten minutes. Yours alone, and nothing is hidden at night.")
+	if original_art:
+		for c in scenery_chips.get_children() + time_chips.get_children():
+			(c as BaseButton).disabled = true
 	# The follow camera, Open Fire's or the original's: a match under way takes it at once. One pick for both players,
 	# since Open Fire's is the easier: in two-player on one computer, and online the host's (`Game.camera_style`), so
 	# over a match the guest's chips show the host's and can't be changed.
@@ -1993,7 +2023,26 @@ func _build_display(v: VBoxContainer) -> void:
 			(c as BaseButton).disabled = true
 	_setting(v, "Camera", cameras, "The host's pick, for both players in this match." if guest else
 		"Original: the 1996 game's camera. Close in at 45° when still; at speed it pulls back and tilts to 70°, and it never looks ahead. One pick for both players; online, the host's.")
-	# Eight rows fill a 720-line window: what used to be a note under them is in the rows' tips (F11 is in the footer).
+	# Nine rows fill a 720-line window: what used to be a note under them is in the rows' tips (F11 is in the footer).
+
+
+## The Original graphics may need files that a copy read before there were any lacks: those come from the disc first, on
+## a thread, with the row saying so.
+func _pick_graphics(i: int) -> void:
+	if i == 1 and not OriginalArt.available():
+		_art_thread = Thread.new()
+		_art_thread.start(OriginalImport.fetch_art)
+		_show_settings.call_deferred("screen")
+		while _art_thread.is_alive():
+			await get_tree().process_frame
+		_art_unread = not _art_thread.wait_to_finish()
+		_art_thread = null
+		if _art_unread:
+			i = 0
+	Progress.set_setting(OriginalArt.SETTING, OriginalArt.ORIGINAL if i == 1 else OriginalArt.OPEN_FIRE)
+	if is_instance_valid(_screen) and _screen.has_meta("display") and _screen.get_meta("display"):  # still there
+		_focus_after = "graphics:%d" % i
+		_show_settings.call_deferred("screen")
 
 
 func _build_sound(v: VBoxContainer) -> void:
@@ -2059,7 +2108,8 @@ func _start(entry: Dictionary, mode: int) -> bool:
 		TeamPalette.use(TeamPalette.training())
 	elif mode != Game.Mode.CLIENT:
 		TeamPalette.use(TeamPalette.saved())
-	Scenery.use(Scenery.wanted())  # the player's scenery, for everything the match builds
+	OriginalArt.use(OriginalArt.wanted())  # and the player's graphics: the original's have the one scenery
+	Scenery.use(Scenery.TROPICAL if OriginalArt.in_use() else Scenery.wanted())  # for everything the match builds
 	_game = Game.new()
 	_game.name = "Game"
 	if _args.has("net-lag"):

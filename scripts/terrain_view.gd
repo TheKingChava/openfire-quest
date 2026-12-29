@@ -1,5 +1,7 @@
 ## Renders a MapWorld: faceted terrain from the tile colours/water masks, the sea, bridge decks and props. The colours
 ## are the scenery's (`Scenery`): the tiles' own in Tropical, repainted on their way into the meshes in the others.
+## In the Original graphics (`OriginalArt`) the land and the sea are one flat plane instead (`OriginalGround`), what
+## stands on it is the original's shapes, and nothing sways, topples or sinks: the pictures change, as they did.
 class_name TerrainView
 extends Node3D
 
@@ -45,6 +47,8 @@ var _open := PackedByteArray()
 ## Road sub-cells: every land sub-cell of a road or gate tile (`_compute_subcells`); bridge ends test their colour.
 var _road := PackedByteArray()
 var _n := 0
+## The ground in the Original graphics, null in Open Fire's own.
+var _ground: OriginalGround
 ## Whether the scenery in use repaints the ground (`_shown`); in Tropical the tiles' own colours go in as they are.
 var _repaint := false
 ## Per map cell, from its tile (`_compute_subcells`): 1 for a bunker pad, a road tile, and anything `_refresh_cell` has
@@ -63,6 +67,11 @@ var _outer_sea_mat: StandardMaterial3D
 
 static var _grain: ImageTexture
 static var _ground_mat: ShaderMaterial
+
+
+## The height of the sea's surface: the original's is as flat as its land.
+static func water_y() -> float:
+	return 0.0 if OriginalArt.in_use() else WATER_Y
 
 
 ## The ground's and the water's fine grain (`terrain.gdshader`): one value per original texel, 64 across.
@@ -95,10 +104,15 @@ func build(w: MapWorld) -> void:
 	_n = MapWorld.COLS * SUBS_PER_TILE
 	_repaint = Scenery.repaints_ground()
 	_compute_subcells()
-	_build_chunks()
-	_build_kerbs()
-	_build_sea()
-	_build_clutter()
+	if OriginalArt.in_use():
+		_ground = OriginalGround.new()
+		add_child(_ground)
+		_ground.build(w)
+	else:
+		_build_chunks()
+		_build_kerbs()
+		_build_sea()
+		_build_clutter()
 	for i in MapWorld.COLS * MapWorld.ROWS:
 		if _busy_cell[i] == 1 or world.span[i] != MapWorld.Span.NONE:  # an empty cell has nothing to set up
 			@warning_ignore("integer_division")
@@ -640,6 +654,77 @@ func _refresh_cell(col: int, row: int) -> void:
 	var pos := MapWorld.to_3d(c.x, c.y)
 	var t := world.tile_info(col, row)
 	var stage := world.cell_stage(col, row)
+	if _ground:
+		_ground.refresh(col, row)
+		_show_original(col, row)
+		if OriginalArt.in_ruins(world, col, row):
+			for d in OriginalArt.HOUSE_SIDES:  # the houses beside it show a torn wall
+				if world.in_map(col - d.x, row - d.y):
+					_show_original(col - d.x, row - d.y)
+	else:
+		_refresh_prop(col, row)
+	_refresh_pad(col, row)
+	_refresh_gate(col, row)
+
+	# A destroyed bridge span keeps a stub toward each neighbour that still stands (`sub_402F80` → `sub_402EA0`), and
+	# throws its planks once (`sub_402FD0`, runs on every peer, like this refresh). Its neighbours' stubs change too.
+	if _is_span(col, row) and stage == MapWorld.Stage.DESTROYED:
+		var ew := _span_ew(col, row)
+		if not _broken.has(i):
+			_broken[i] = true
+			var fx := get_parent().get_node_or_null("Fx") as Fx
+			if fx and is_inside_tree():
+				fx.bridge_planks(pos + Vector3(0, 0.05, 0), not ew, world.take_span_push(col, row))
+		for d in [Vector2i.ZERO, Vector2i(1, 0) if ew else Vector2i(0, 1), Vector2i(-1, 0) if ew else Vector2i(0, -1)]:
+			_rebuild_stubs(col + d.x, row + d.y)
+
+	var axis := world.bridge_axis(col, row)
+	# Bridge-end road tiles carry the deck too (on a concrete abutment), so the bridge reaches over the shore and
+	# foam onto the road instead of stopping at the waterline.
+	var end_axis = t.get("bridgeEnd")
+	if axis == MapWorld.Span.NONE and end_axis != null and stage != MapWorld.Stage.DESTROYED and _ground == null:
+		axis = MapWorld.Span.EW if end_axis == "EW" else MapWorld.Span.NS
+	var deck: MeshInstance3D = _decks.get(i)
+	if axis == MapWorld.Span.NONE:
+		if deck:
+			deck.queue_free()
+			_decks.erase(i)
+	elif deck == null:
+		deck = MeshInstance3D.new()
+		deck.mesh = Models.bridge_deck(axis == MapWorld.Span.EW, end_axis != null) if _ground == null else OriginalArt.bridge_deck(axis == MapWorld.Span.EW)
+		deck.position = pos + Vector3(0, 0.02, 0)  # one height for every deck tile, so spans and ends line up
+		add_child(deck)
+		_decks[i] = deck
+
+
+## What stands on a cell in the Original graphics (`OriginalArt.prop`).
+func _show_original(col: int, row: int) -> void:
+	var i := world.idx(col, row)
+	var mesh := OriginalArt.prop(world, col, row)
+	var mi: MeshInstance3D = _props.get(i)
+	if mesh == null:
+		if mi:
+			mi.queue_free()
+			_props.erase(i)
+		return
+	if mi == null:
+		mi = MeshInstance3D.new()
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF  # it has the original's
+		add_child(mi)
+		_props[i] = mi
+		var c := world.cell_center(col, row)
+		var off := world.veg_offset(col, row)
+		mi.position = MapWorld.to_3d(c.x + off.x, c.y + off.y)
+	mi.mesh = mesh
+
+
+## What stands on a cell: its model, and how the one it replaces goes.
+func _refresh_prop(col: int, row: int) -> void:
+	var i := world.idx(col, row)
+	var c := world.cell_center(col, row)
+	var pos := MapWorld.to_3d(c.x, c.y)
+	var t := world.tile_info(col, row)
+	var stage := world.cell_stage(col, row)
 	var mesh := Models.prop_mesh(t, stage, col, row, world.wall_ends[i])
 	var palm_falls := false
 	if _swaying.has(i) and stage == MapWorld.Stage.DESTROYED and is_inside_tree():
@@ -690,11 +775,20 @@ func _refresh_cell(col: int, row: int) -> void:
 		if _sway_chunks.has(ck):
 			(_sway_chunks[ck] as Dictionary).erase(i)
 
-	if cell_item == "bunker" and not _pads.has(i):
+
+## The bunker's lift, set up the first time its cell is looked at.
+func _refresh_pad(col: int, row: int) -> void:
+	var i := world.idx(col, row)
+	if world.tile_info(col, row).get("item") == "bunker" and not _pads.has(i):
+		var c := world.cell_center(col, row)
+		var pos := MapWorld.to_3d(c.x, c.y)
 		var team := maxi(world.cell_owner(col, row), 0)
 		var shaft := MeshInstance3D.new()
-		shaft.mesh = Models.bunker_shaft()
+		shaft.mesh = Models.bunker_shaft() if _ground == null else OriginalArt.pit()
 		shaft.position = pos
+		if _ground:
+			shaft.position.y = -MapWorld.TILE / 2
+			shaft.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(shaft)
 		# The hatch's two halves and the lift's deck move in the physics tick (`set_pad_lift`), as the vehicle on the
 		# deck does, so they glide between ticks with it.
@@ -702,27 +796,59 @@ func _refresh_cell(col: int, row: int) -> void:
 		for sgn in [-1.0, 1.0]:
 			var d := MeshInstance3D.new()
 			d.mesh = Models.pad_door(team, sgn)
-			d.position = pos + Vector3(sgn * Models.SHAFT_HALF * 0.5, 0.2, 0)
+			d.position = pos + Vector3(sgn * Models.SHAFT_HALF * 0.5, _pad_y(), 0)
+			d.visible = _ground == null  # (the original's shut hatch is the ground's picture)
 			d.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_ON
 			add_child(d)
 			doors.append(d)
 		var deck := MeshInstance3D.new()
 		deck.mesh = Models.pad_deck(team)
-		deck.position = pos + Vector3(0, 0.2, 0)
+		deck.position = pos + Vector3(0, _pad_y(), 0)
 		deck.visible = false
 		deck.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_ON
 		add_child(deck)
 		# A half sliding aside shows only over the opening: the rest of it is under the frame.
-		var clip := ShaderMaterial.new()
-		clip.shader = preload("res://shaders/lift_clip.gdshader")
+		var clip := OriginalArt.clip_material() if _ground else ShaderMaterial.new()
+		if _ground == null:
+			clip.shader = preload("res://shaders/lift_clip.gdshader")
 		var o := Models.SHAFT_HALF
 		clip.set_shader_parameter("clip_rect", Vector4(pos.x - o, pos.z - o, pos.x + o, pos.z + o))
 		_pads[i] = {"doors": doors, "deck": deck, "clip": clip, "pos": pos, "slide": 0.0, "down": -1.0, "team": team, "lit": false}
+		if _ground:
+			for part: Array in [["lip", OriginalArt.pad_lip()], ["light", OriginalArt.pad_light()]]:
+				var mi := MeshInstance3D.new()
+				mi.mesh = part[1]
+				mi.position = pos
+				mi.visible = false
+				add_child(mi)
+				_pads[i][part[0]] = mi
 
-	# Gate leaves on intact gates: two half-walls that slide apart.
+
+## How high the hatch lies over its cell: Open Fire's pad is a raised frame, the original's flat.
+func _pad_y() -> float:
+	return 0.2 if _ground == null else 0.0
+
+
+## Gate leaves on intact gates: two half-walls that slide apart. (In the Original graphics the gate is one mesh, made
+## again for each px it has opened: `OriginalArt.gate`.)
+func _refresh_gate(col: int, row: int) -> void:
+	var i := world.idx(col, row)
+	var c := world.cell_center(col, row)
+	var pos := MapWorld.to_3d(c.x, c.y)
+	var t := world.tile_info(col, row)
+	var stage := world.cell_stage(col, row)
 	var gate: Dictionary = _booms.get(i, {})
 	var wants_gate: bool = t.get("item") == "gate" and stage != MapWorld.Stage.DESTROYED
-	if wants_gate and gate.is_empty():
+	if wants_gate and gate.is_empty() and _ground:
+		var mi := MeshInstance3D.new()
+		var shape := str(t["shape"])
+		var team := maxi(world.cell_owner(col, row), 0)
+		mi.mesh = OriginalArt.gate(shape, team, 0)
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.position = pos
+		add_child(mi)
+		_booms[i] = {"node": mi, "shape": shape, "team": team, "px": 0, "open": false, "angle": 0.0}
+	elif wants_gate and gate.is_empty():
 		var along_x := str(t.get("shape", "")).ends_with("_H")
 		var h := float(t.get("topPx", 19)) / 8.0
 		var holder := Node3D.new()
@@ -745,36 +871,6 @@ func _refresh_cell(col: int, row: int) -> void:
 	elif not wants_gate and not gate.is_empty():
 		(gate["node"] as Node).queue_free()
 		_booms.erase(i)
-
-	# A destroyed bridge span keeps a stub toward each neighbour that still stands (`sub_402F80` → `sub_402EA0`), and
-	# throws its planks once (`sub_402FD0`, runs on every peer, like this refresh). Its neighbours' stubs change too.
-	if _is_span(col, row) and stage == MapWorld.Stage.DESTROYED:
-		var ew := _span_ew(col, row)
-		if not _broken.has(i):
-			_broken[i] = true
-			var fx := get_parent().get_node_or_null("Fx") as Fx
-			if fx and is_inside_tree():
-				fx.bridge_planks(pos + Vector3(0, 0.05, 0), not ew, world.take_span_push(col, row))
-		for d in [Vector2i.ZERO, Vector2i(1, 0) if ew else Vector2i(0, 1), Vector2i(-1, 0) if ew else Vector2i(0, -1)]:
-			_rebuild_stubs(col + d.x, row + d.y)
-
-	var axis := world.bridge_axis(col, row)
-	# Bridge-end road tiles carry the deck too (on a concrete abutment), so the bridge reaches over the shore and
-	# foam onto the road instead of stopping at the waterline.
-	var end_axis = t.get("bridgeEnd")
-	if axis == MapWorld.Span.NONE and end_axis != null and stage != MapWorld.Stage.DESTROYED:
-		axis = MapWorld.Span.EW if end_axis == "EW" else MapWorld.Span.NS
-	var deck: MeshInstance3D = _decks.get(i)
-	if axis == MapWorld.Span.NONE:
-		if deck:
-			deck.queue_free()
-			_decks.erase(i)
-	elif deck == null:
-		deck = MeshInstance3D.new()
-		deck.mesh = Models.bridge_deck(axis == MapWorld.Span.EW, end_axis != null)
-		deck.position = pos + Vector3(0, 0.02, 0)  # one height for every deck tile, so spans and ends line up
-		add_child(deck)
-		_decks[i] = deck
 
 
 ## A bridge span cell (intact or not).
@@ -811,8 +907,17 @@ func _rebuild_stubs(col: int, row: int) -> void:
 	var c := world.cell_center(col, row)
 	var holder := Node3D.new()
 	holder.position = MapWorld.to_3d(c.x, c.y, 0.02)  # the deck's height, so a stub lines up with what it hangs from
+	if _ground:
+		var low := _bridge_stands(col - 1, row) if ew else _bridge_stands(col, row - 1)
+		var high := _bridge_stands(col + 1, row) if ew else _bridge_stands(col, row + 1)
+		var stub := MeshInstance3D.new()
+		stub.mesh = OriginalArt.bridge_stub(ew, low, high)
+		if stub.mesh:
+			holder.add_child(stub)
+		else:
+			stub.free()
 	# +1 is east (EW) or north (NS, row − 1), as `Models.bridge_stub` lays it out.
-	for side in [1.0, -1.0]:
+	for side in [1.0, -1.0] if _ground == null else []:
 		var n := Vector2i(col + int(side), row) if ew else Vector2i(col, row - int(side))
 		if _bridge_stands(n.x, n.y):
 			var mi := MeshInstance3D.new()
@@ -845,14 +950,18 @@ func set_pad_lift(at: Vector2, slide_px: float, down: float) -> void:
 	p["slide"] = slide_px
 	p["down"] = down
 	var pos: Vector3 = p["pos"]
-	_move_lift_part(p["deck"], pos + Vector3(0, 0.2 - maxf(down, 0.0), 0), down >= 0.0)
+	var working := slide_px > 0.0 or down >= 0.0
+	if _ground:
+		_ground.set_pit(c.x, c.y, working)
+		(p["lip"] as Node3D).visible = working
+	_move_lift_part(p["deck"], pos + Vector3(0, _pad_y() - maxf(down, 0.0), 0), down >= 0.0)
 	var doors: Array = p["doors"]
 	var slide := maxf(slide_px, 0.0) / MapWorld.PX_PER_WORLD
 	for d in 2:
 		var sgn := -1.0 if d == 0 else 1.0
 		var door := doors[d] as MeshInstance3D
 		door.material_override = p["clip"] if slide > 0.0 else null
-		_move_lift_part(door, pos + Vector3(sgn * (Models.SHAFT_HALF * 0.5 + slide), 0.2, 0), slide_px < HATCH_GONE_PX)
+		_move_lift_part(door, pos + Vector3(sgn * (Models.SHAFT_HALF * 0.5 + slide), _pad_y(), 0), slide_px < HATCH_GONE_PX and (working or _ground == null))
 
 
 func _move_lift_part(part: Node3D, to: Vector3, shown: bool) -> void:
@@ -871,6 +980,9 @@ func set_pad_lit(at: Vector2, lit: bool) -> void:
 	if p.is_empty() or p["lit"] == lit:
 		return
 	p["lit"] = lit
+	if _ground:
+		(p["light"] as Node3D).visible = lit
+		return
 	var doors: Array = p["doors"]
 	for d in 2:
 		(doors[d] as MeshInstance3D).mesh = Models.pad_door(p["team"], -1.0 if d == 0 else 1.0, lit)
@@ -900,13 +1012,19 @@ func _process(dt: float) -> void:
 		b["angle"] = move_toward(b["angle"], 1.0 if b["open"] else 0.0, dt / 0.5)
 		if was > 0.0 and b["angle"] == 0.0:
 			gate_shut.emit((b["node"] as Node3D).position)
+		if _ground:
+			var px := roundi(b["angle"] * GATE_SLIDE_PX)
+			if px != b["px"]:
+				b["px"] = px
+				(b["node"] as MeshInstance3D).mesh = OriginalArt.gate(b["shape"], b["team"], px)
+			continue
 		var leaves: Array = b["leaves"]
 		var width: float = 1.0 - b["angle"] * GATE_SLIDE_PX / 16.0
 		for leaf: Node3D in leaves:
 			leaf.scale.x = width
 		(b["lamps"] as Node3D).visible = b["angle"] > 0.0
 	_sway_near_cameras()
-	if world and (_warm_next < MapWorld.COLS * MapWorld.ROWS or not _warm_todo.is_empty()):
+	if world and _ground == null and (_warm_next < MapWorld.COLS * MapWorld.ROWS or not _warm_todo.is_empty()):
 		_warm_looks()
 
 

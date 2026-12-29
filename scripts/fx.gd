@@ -920,7 +920,7 @@ func _land(p: Dictionary, flag: int) -> bool:
 		var big := extent >= 24.0
 		var huge := extent > 40.0
 		name_ = "missileWater" if big else "shellWater"
-		var w := Vector3(at.x, TerrainView.WATER_Y, at.z)
+		var w := Vector3(at.x, TerrainView.water_y(), at.z)
 		_blob(w, 0.85 if huge else (0.6 if big else 0.35), Color(0.85, 0.95, 1.0, 0.85), 0.45 if huge else 0.4, 2.2, 1.9 if huge else (1.4 if big else 0.8))
 		ripple(w + Vector3(0, 0.04, 0), 1.9 if huge else (1.4 if big else 0.8), 0.6)
 	else:

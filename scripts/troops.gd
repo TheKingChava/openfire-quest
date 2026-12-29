@@ -642,7 +642,7 @@ func _animate_all(dt: float) -> void:
 			var pose := Pose.STAND if t["state"] == "stand" else Pose.THROW if t["state"] == "throw" else Pose.RUN
 			t["vframe"] = clampi(int(t.get("vframe", F6)) + (FRAME_STEP if pose == Pose.STAND else -FRAME_STEP if pose == Pose.THROW else 0), F6, F9) if pose != Pose.RUN else F6
 		var raised := clampf(float(int(t.get("vframe", t.get("frame", F6))) - F6) / float(F9 - F6), 0.0, 1.0) if still else 0.0
-		node.position = MapWorld.to_3d(p.x, p.y, TerrainView.WATER_Y - 0.55 if swim else (0.0 if still else absf(sin(t["anim"])) * 0.05))
+		node.position = MapWorld.to_3d(p.x, p.y, TerrainView.water_y() - 0.55 if swim else (0.0 if still else absf(sin(t["anim"])) * 0.05))
 		node.rotation.y = -t["heading"]
 		var limbs: Array = t.get("limbs", [])
 		if limbs.is_empty():  # looked up once per man, not by name every frame

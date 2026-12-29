@@ -360,7 +360,7 @@ func _launch(target: Vehicle) -> void:
 	add_child(node)
 	_sub["missile"] = {"pos": Vector3(p.x, 1.2, p.y), "yaw": yaw, "pitch": SUB_MISSILE_PITCH, "life": 10.0, "node": node, "trail": 0.0}
 	sfx.emit("LARGEMISSILE", MapWorld.to_3d(p.x, p.y, 1.2))  # weapon 10 fires with the LargeMissle record (weapon table `0x453610` +0x30)
-	fx.splash(MapWorld.to_3d(p.x, p.y, TerrainView.WATER_Y))
+	fx.splash(MapWorld.to_3d(p.x, p.y, TerrainView.water_y()))
 
 
 func _tick_missile(dt: float) -> void:
@@ -422,7 +422,7 @@ func _animate(dt: float) -> void:
 		var p: Vector2 = _sub["pos"]
 		var t: float = _sub["t"]
 		var up := clampf(t / SUB_SURFACE_TIME, 0.0, 1.0) if _sub["phase"] != "diving" else 1.0 - clampf(t / SUB_SURFACE_TIME, 0.0, 1.0)
-		node.position = MapWorld.to_3d(p.x, p.y, lerpf(-2.6, TerrainView.WATER_Y - 0.35, up))
+		node.position = MapWorld.to_3d(p.x, p.y, lerpf(-2.6, TerrainView.water_y() - 0.35, up))
 		node.rotation.y = -_sub["heading"]
 
 

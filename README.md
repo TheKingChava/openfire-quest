@@ -26,6 +26,9 @@ and drive it home in a jeep before they get yours.
 - **The original's camera:** set Camera to Original in Configure → Screen to play with the 1996 game's follow camera:
   close in at 45° when still, pulling back and tilting to 70° at speed. Both players use the same one; online, the
   host's.
+- **The original's graphics:** set Graphics to Original in Configure → Screen and the land, the buildings and the
+  vehicles are drawn with the 1996 game's own art, read from your copy. Soldiers, drones, flags and explosions keep Open
+  Fire's look. It changes only your own screen, online too.
 - **The original's intro:** the logos and the burning title film play when the game starts, from your copy. Any key
   skips them; Configure → Startup turns them off. If your files were read by 1.1.1 or earlier, press LOCATE once more
   to bring them in.

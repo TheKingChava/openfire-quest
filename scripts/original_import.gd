@@ -1,14 +1,14 @@
-## Brings the player's own Return Fire files into the game, once: maps, sound effects, music, the intro and the victory films,
-## read from a `DiscReader` and written under `GamePaths.original_dir()` in the layout the game plays from
-## (maps/, sound/wav/, sound/music/, intro/, win*/). It builds a fresh folder next to the old one and swaps it in only when
+## Brings the player's own Return Fire files into the game, once: maps, sound effects, music, the intro, the victory films
+## and what the Original graphics are drawn from, read from a `DiscReader` and written under `GamePaths.original_dir()` in
+## the layout the game plays from (maps/, sound/wav/, sound/music/, intro/, win*/, art/). It builds a fresh folder next to the old one and swaps it in only when
 ## everything worked, so a failed or cancelled import leaves the previous copy alone. `run` is meant for a thread;
 ## the launcher reads `share` and `step` while it works.
 class_name OriginalImport
 extends RefCounted
 
 const MANIFEST := "original.json"
-## 2 added the intro.
-const FORMAT := 2
+## 2 added the intro, 3 the Original graphics' files.
+const FORMAT := 3
 ## The oldest copy the game still plays, if without what came later.
 const PLAYABLE_FORMAT := 1
 
@@ -59,10 +59,17 @@ const STILLS := {
 	"emi": ["TITLE/EMI.RFA"], "gti": ["TITLE/GTIH.RFA", "TITLE/GTIL.RFA"], "silent": ["TITLE/SILENT.RFA"],
 }
 
+## The Original graphics' files (`OriginalArt`): disc file → where it goes. Kept as they are.
+const ART := {ArtCar.PATH: OriginalArt.CAR_FILE, "RFIRE.BIN": OriginalArt.BIN_FILE}
+## What stands between the player and the Original graphics (`art_state`): nothing; a copy read before there were any,
+## which `fetch_art` can still get them from, or whose disc has to be picked again; a build of the files they can't
+## be drawn from.
+enum Art { HERE, FETCH, LOCATE, UNKNOWN }
+
 ## Progress for the launcher: share done (0–1) and what it is doing.
 var share := 0.0
 var step := ""
-## Counts once done: {maps, sounds, music, films, stills, icons}.
+## Counts once done: {maps, sounds, music, films, stills, icons}, and whether the Original graphics' files are in (art).
 var counts := {}
 var error := ""
 var cancelled := false
@@ -179,7 +186,7 @@ func _import_into(dir: String) -> bool:
 		if n > 0:
 			films += 1
 	var icons := import_icons(_reader, dir)
-	counts = {"maps": maps, "sounds": sounds, "music": music, "films": films, "stills": stills, "icons": icons}
+	counts = {"maps": maps, "sounds": sounds, "music": music, "films": films, "stills": stills, "icons": icons, "art": import_art(_reader, dir)}
 	var m := {
 		"format": FORMAT, "source": _source, "label": _reader.label, "volume": _reader.volume,
 		"imported": int(Time.get_unix_time_from_system()),
@@ -204,6 +211,45 @@ static func import_icons(reader: DiscReader, dir: String) -> int:
 		if img.save_png(path) == OK:
 			written += 1
 	return written
+
+
+## The Original graphics' files (`ART`) under `dir`. False, and none, when the disc's aren't a build they can be drawn
+## from.
+static func import_art(reader: DiscReader, dir: String) -> bool:
+	var files := {}
+	for f: String in ART:
+		if not reader.has(f):
+			return false
+		files[f] = reader.read(f)
+	if not OriginalArt.fits(files[ArtCar.PATH], files["RFIRE.BIN"]):
+		return false
+	for f: String in ART:
+		if not _store(dir.path_join(ART[f]), files[f]):
+			return false
+	return true
+
+
+static func art_state() -> Art:
+	if OriginalArt.available():
+		return Art.HERE
+	var m := manifest()
+	if m.has("art"):
+		return Art.UNKNOWN
+	var source := str(m.get("source", ""))
+	return Art.FETCH if source != "" and (FileAccess.file_exists(source) or DirAccess.dir_exists_absolute(source)) else Art.LOCATE
+
+
+## Adds the Original graphics' files to the copy in use, one read before there were any, from the disc it was read from.
+## Returns whether they are there now. Safe to call from a thread (a zipped disc image takes a while).
+static func fetch_art() -> bool:
+	var m := manifest()
+	var reader := DiscReader.open(str(m.get("source", "")))
+	if reader == null:
+		return false
+	m["art"] = import_art(reader, GamePaths.original_dir())
+	reader.close()
+	_store(GamePaths.original_dir().path_join(MANIFEST), JSON.stringify(m, "\t").to_utf8_buffer())
+	return m["art"]
 
 
 ## The intro's stills as intro/<name>.png under `dir`. Returns how many were written.
@@ -307,14 +353,21 @@ static func _wav_format(head: PackedByteArray) -> Dictionary:
 func _write(path: String, bytes: PackedByteArray) -> bool:
 	if bytes.is_empty():
 		return false
-	DirAccess.make_dir_recursive_absolute(path.get_base_dir())
-	var f := FileAccess.open(path, FileAccess.WRITE)
-	if f == null:
+	if not _store(path, bytes):
 		error = "Couldn't write %s." % path
+		return false
+	return true
+
+
+## Writes a file whole or not at all: beside the old one first, then in its place.
+static func _store(path: String, bytes: PackedByteArray) -> bool:
+	DirAccess.make_dir_recursive_absolute(path.get_base_dir())
+	var f := FileAccess.open(path + ".part", FileAccess.WRITE)
+	if f == null:
 		return false
 	f.store_buffer(bytes)
 	f.close()
-	return true
+	return f.get_error() == OK and DirAccess.rename_absolute(path + ".part", path) == OK
 
 
 static func _remove_tree(dir: String) -> void:

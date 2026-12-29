@@ -147,6 +147,21 @@ var _moved := false
 ## on the ground (speed 0.5), 1.19 flying (4.0).
 func rotor_pitch() -> float:
 	return (2621.0 + 2621.0 * _rotor_speed) / 11025.0
+
+
+## The rotor's speed (0 stopped, 0.5 idling, 4 flying) and turn, and the wake's frame, for the model.
+func rotor_speed() -> float:
+	return _rotor_speed
+
+
+func rotor_angle() -> float:
+	return _rotor_angle
+
+
+func skim_frame() -> float:
+	return _skim_frame
+
+
 var _landing: Dictionary = {}
 var landed := false
 var _sink_px := 0.0
@@ -178,6 +193,8 @@ var _net_heading := 0.0
 var _net_turn := 0.0
 
 var _model: Node3D
+## The model in the Original graphics (null in Open Fire's own): it shows hits, wakes and shadows its own way.
+var _original: OriginalVehicle
 var _turret: Node3D
 var _wheels: Array[Node3D] = []
 var _steer_pivots: Array[Node3D] = []
@@ -226,6 +243,7 @@ func setup(p_kind: String, p_team: int, p_world: MapWorld, p_stats: Dictionary, 
 	_turn_speed = DRIVE_DEFS[kind]["turn"]
 	_heli_climb_dir = 1.0 if randf() < 0.5 else -1.0
 	_model = Models.vehicle(kind, team)
+	_original = _model as OriginalVehicle
 	add_child(_model)
 	_turret = _model.get_node_or_null("Turret")
 	_rotor = _model.get_node_or_null("Rotor")
@@ -976,7 +994,7 @@ func _animate_parts(dt: float) -> void:
 				link.position = Vector3(link.position.x, top_y, straight * 0.5 - u)
 			else:
 				link.position = Vector3(link.position.x, bottom_y, -straight * 0.5 + (u - straight))
-	_recoil = move_toward(_recoil, 0.0, dt * 3.5)
+	_recoil = move_toward(_recoil, 0.0, dt * 3.5) if _original == null else 0.0  # (the original's guns don't kick)
 	if _barrel:
 		_barrel.position.z = _recoil * 0.45
 		_barrel.rotation.x = launcher_pitch * LAUNCHER_RAISE_RAD
@@ -994,11 +1012,13 @@ func _sync_visual() -> void:
 	if kind != "helicopter" and world.water_level(x, z) > 0:
 		# Floating or wading, and from that height down as it sinks: the original lowers the hull by the depth sunk
 		# (`sub_410AB0` adds the object's height to the sinking hull, not to the wave ring round it).
-		y = TerrainView.WATER_Y + 0.05 - _sink_px / MapWorld.PX_PER_WORLD
+		y = TerrainView.water_y() + 0.05 - _sink_px / MapWorld.PX_PER_WORLD
 	position = MapWorld.to_3d(x + net_offset.x, z + net_offset.y, y)
 	rotation = Vector3(0, -(heading + net_offset.z), 0)
 	_sync_lift_clip()
-	if kind == "helicopter" and altitude > 0.0:
+	if _original:
+		pass  # it stays level
+	elif kind == "helicopter" and altitude > 0.0:
 		# Bank into turns and pitch with speed, purely cosmetic.
 		var fwd_speed := _heli_vel.dot(Vector2(sin(heading), cos(heading)))
 		rotation.x = -clampf(fwd_speed * 0.03, -0.25, 0.25)
@@ -1016,17 +1036,19 @@ func _sync_visual() -> void:
 		var alpha := clampf((_rotor_speed - 1.5) / 2.5, 0.0, 0.32)
 		if _blur_mat.albedo_color.a != alpha:  # the material may be shared: writing the same value would change nothing
 			_blur_mat.albedo_color.a = alpha
-	if kind == "jeep" and tire_inflation != _shown_floats and not _wrecked_visual:
+	if kind == "jeep" and tire_inflation != _shown_floats and not _wrecked_visual and _original == null:
 		_shown_floats = tire_inflation
 		Models.set_floats(_model, tire_inflation)
 	var dl := 0 if health >= max_health * 0.5 else (1 if health >= max_health * 0.25 else 2)
-	if dl > _damage_level and not is_destroyed():
+	if dl > _damage_level and not is_destroyed() and _original == null:
 		_add_battle_damage(dl)
 	if is_destroyed() and not _wrecked_visual:
 		_flashing = false
 		_make_wreck_visual()
 	if _wrecked_visual and not _wreck_debris and not drowned and altitude <= 0.0 and Time.get_ticks_msec() - _wrecked_at_ms >= int(WRECK_HOLD_SEC * 1000.0):
 		_show_wreck_debris()
+	elif _original:
+		_original.sync(self)
 	elif not is_destroyed():
 		# Hit: the whole hull flashes yellow for 10 ticks (the original swaps team cels to yellow).
 		var flash := hit_age < HIT_FLASH_SEC
@@ -1051,6 +1073,9 @@ var _smoke_left := 14.0
 ## hull, turret knocked askew, rotor blades drooped.
 func _make_wreck_visual() -> void:
 	_wrecked_visual = true
+	_wrecked_at_ms = Time.get_ticks_msec()
+	if _original:
+		return  # the original's hull stays as it was for those ticks
 	for c in _model.find_children("*", "MeshInstance3D", true, false):
 		var mi := c as MeshInstance3D
 		if mi.name == "Blur":
@@ -1066,7 +1091,6 @@ func _make_wreck_visual() -> void:
 	if _rotor:
 		_rotor.rotation = Vector3(0.25, randf() * TAU, -0.2)
 		_rotor.position.y -= 0.3
-	_wrecked_at_ms = Time.get_ticks_msec()
 
 
 ## `sub_41B230`: 8 ticks after it went up (a shot-down helicopter: once it has hit the ground) the burnt hull gives
@@ -1120,8 +1144,9 @@ func _sync_lift_clip() -> void:
 	var riding := on_lift()
 	if riding:
 		if _lift_clip == null:
-			_lift_clip = ShaderMaterial.new()
-			_lift_clip.shader = preload("res://shaders/lift_clip.gdshader")
+			_lift_clip = ShaderMaterial.new() if _original == null else OriginalArt.clip_material()
+			if _original == null:
+				_lift_clip.shader = preload("res://shaders/lift_clip.gdshader")
 		var h := Models.SHAFT_HALF
 		var gap := clampf(hatch_slide_px() / MapWorld.PX_PER_WORLD, 0.0, h)
 		_lift_clip.set_shader_parameter("clip_rect", Vector4(position.x - gap, position.z - h, position.x + gap, position.z + h))

@@ -19,7 +19,7 @@ make a code.
 The game needs the original's files to run a match (see the README). The launcher imports them once from your copy
 into `original/` in the data folder, and headless runs and the tests read the same imported copy. A developer can
 instead keep a `media/` folder in the checkout (gitignored), with the same layout as the imported copy: `maps/`,
-`sound/`, `icons/`, `win*/`. Never commit it: the repository holds no original files.
+`sound/`, `icons/`, `art/`, `win*/`. Never commit it: the repository holds no original files.
 
 ## Layout
 
@@ -53,6 +53,9 @@ red (no files), amber (reading) or green (ready).
     films (→ `win*/`). The title film, `RF.STM`, is stored in greys; its fire colours are the palette in its header
   - the intro's still logos (`TITLE/*.RFA`, plain bitmaps → `intro/*.png`)
   - the vehicle icons of the fleet lists and lives row (`ART/ART.CAR` sprites, `scripts/art_car.gd` → `icons/`)
+  - what the Original graphics are drawn from, as it is: `ART/ART.CAR` and `RFIRE.BIN` (→ `art/`), if they are a
+    build `OriginalArt` reads. A copy read before there were any (FORMAT 1 or 2) gets the two when Original is
+    picked, from the disc it was read from (`OriginalImport.fetch_art`); with that gone, the pick waits for LOCATE
 
   About 120 MB, some 15 seconds. A bunker-style screen ticks off maps, sounds, music and films; a failed read keeps
   the copy already in place.
@@ -197,6 +200,23 @@ default on the victory screen) returns to the map list with the next unbeaten ma
   has a palm (`Models.tree`), falling snow in front of each camera (`Snowfall`), snow for dust, and a whitewashed mine
   (`Scenery.camouflaged`), so a mine is no easier to spot on snow than on sand. A new entry in `Scenery.PRESETS` needs
   every entry Tropical has (`scenery_test`).
+- **The Original graphics.** Configure → Screen → Graphics (`--graphics=original` for one run) draws the battlefield
+  from the 1996 game's own files in the player's copy: `ART.CAR` holds the pictures, `RFIRE.BIN` the shapes they go on.
+  Like a scenery it is only the look and the player's own, and a match takes it from its start; Tropical in daylight is
+  the only scenery it has. The title, the menus and the map editor keep Open Fire's look.
+  - `OriginalShapes` reads the shape tables at the addresses of the American build. The European discs have a build from
+    four days earlier, with the same shapes at other addresses: `OriginalShapes.EUROPEAN` says where, so an address
+    added to the code needs its European one too. Any other build is turned down. `OriginalArt` puts every picture
+    on one sheet, builds the meshes and answers what a cell, gate, bridge, hatch or vehicle looks like now;
+    `OriginalGround` draws the land and the sea as one flat plane, a picture per cell; `OriginalVehicle` stands in for
+    the vehicle models. `TerrainView`, `Vehicle` and `Models` ask `OriginalArt.in_use()`.
+  - Pixels stay palette entries up to the shader (`shaders/original_palette.gdshaderinc`), so the six team colours the
+    original doesn't have are its green pictures with the green ramp repainted. Nothing is lit, and shadows are the
+    original's own pictures.
+  - The original draws back to front without a depth buffer. Here each part and face of a shape counts as a little
+    nearer the camera than the one before it (UV2.x), so what lies flat on another face comes out on top.
+  - Soldiers, drones, the submarine, the flag, rounds and explosions are still Open Fire's.
+  - The rules never look at it: `original_art_test` drives a match in both looks and compares them tick for tick.
 - **Day and night.** With "Time of day" on Cycle (Configure → Screen), a match has a `Daylight`
   (`scripts/daylight.gd`) that moves its light through a day in ten minutes: it starts in the morning, has about six
   minutes of daylight, one of dusk, two of moonlit night and one of dawn. Like a scenery it is only the look and the
@@ -317,6 +337,7 @@ After `--`; the full list is at the top of `scripts/main.gd`. Any of these skips
 | `--screen=<menu screen>`                      | Open a menu screen (`title`, `newgame`, `maps`, `editor`, `credits`, …) |
 | `--editor-map=<file.rfm>`                     | With `--screen=editor`: open that map                                 |
 | `--level=<n>`                                 | With a map list screen (`maps`, `hotseatmaps`, `cpumaps`): open that tab (0: ★ Random, -1: Add-ons) |
+| `--graphics=<key>`                            | Play this run in those graphics (`original`, `openfire`), whatever Configure → Screen says |
 | `--scenery=<key>`                             | Play this run in that scenery (`tropical`, `winter`), whatever Configure → Screen says |
 | `--camera=original\|open-fire`               | Play this run with that follow camera, whatever Configure → Screen says |
 | `--cycle`                                     | Play this run with the day-night cycle on, whatever Configure → Screen says |
@@ -342,7 +363,7 @@ After `--`; the full list is at the top of `scripts/main.gd`. Any of these skips
 | `--update-test=<url>`                         | Exported: ask that feed instead of GitHub and install what it offers  |
 
 For screenshots that show only Open Fire's own work, use a generated map (`--map=random:12`) and a fresh `--data`
-folder, and move `media/icons` aside so the fleet lists show our own vehicle renders.
+folder, leave the graphics on Open Fire, and move `media/icons` aside so the fleet lists show our own vehicle renders.
 
 ## Tests
 
@@ -359,7 +380,7 @@ tests never touch your progress. `collision_test.gd` shares its maps among one G
 
 About half the tests run without the original's files: `aa`, `achievements`, `bunker_rise`, `credits`, `disc_reader`,
 `depot` (its refilling; the shipped maps' pads need the files), `guest_prediction`, `hit_points`, `intro`, `jeep_float`, `launcher`, `map_generator`, `online_board`, `original_import`,
-`original_camera`, `random_options`, `scenery`, `sound_mix`, `stm_film`, `team_palette`, `title`, `troop`, `volume` and `wall_record`. The rest play the original's maps, sounds
+`original_art` (only that other files are turned down), `original_camera`, `random_options`, `scenery`, `sound_mix`, `stm_film`, `team_palette`, `title`, `troop`, `volume` and `wall_record`. The rest play the original's maps, sounds
 or music: without an imported copy or `media/` they
 print `SKIP` and exit 0 (`tests/needs_original.gd`). A new test that needs those files should start the same way.
 
@@ -397,7 +418,8 @@ touches gameplay.
 | `disc_reader_test.gd`     | a made-up disc reads alike as a folder, .iso, raw .bin via .cue, zip, and zip holding an image             |
 | `stm_film_test.gd`        | Cinepak key and inter frames decode to the exact pixels; an .STM becomes JPEG frames and a WAV; a grey film takes its header's palette |
 | `intro_test.gd`           | the parts a copy has play in order with their fades and end by themselves; a key, click or pad button skips; the setting |
-| `original_import_test.gd` | import lays the files out as the game reads them; a failed one keeps the old copy (`RF_DISC=<copy>`: a real CD too) |
+| `original_import_test.gd` | import lays the files out as the game reads them; art the Original graphics can't be drawn from stays out, and a copy read before there were any looks for it on its disc; a failed import keeps the old copy (`RF_DISC=<copy>`: a real CD too) |
+| `original_art_test.gd`    | the Original graphics: other files are turned down; every address read has its European one; every tile in every stage, every gate opening, the bridges, the hatch, and every vehicle and wreck in all eight team colours has a mesh; no clouds; a hit is yellow for 10 ticks; a match goes tick for tick as in Open Fire's look, which is back afterwards |
 | `launcher_test.gd`        | no files → PLAY greyed; wrong folder; H for help; a copy read → PLAY lit; a Recomp copy or --play goes straight in |
 | `lan_beacon_test.gd`      | an announcement reads as a game (not another game's or version's); a host over localhost is heard, then forgotten |
 | `webrtc_test.gd`          | the WebRTC extension is there, and two peers in one process link and swap a message each way               |

@@ -47,7 +47,7 @@ var jitter := true:
 	set(on):
 		jitter = on
 		_forget_polygons()
-var _jitter := PackedVector2Array()
+var _chance := PackedByteArray()
 ## The shapes the original shifts (they carry the `sub_402840` hook), their wrecks staying where they stood. Not the
 ## pine (`BNO_TREE_S`), planters or tents.
 const JITTERED := ["BNO_BUSH_1S", "BNO_BUSH_2S", "BNO_PALM_1S", "BNO_PALM_2S", "BNO_CACTUS", "BNO_ROCK_1S", "BNO_ROCK_2S",
@@ -76,7 +76,7 @@ func load_rfm(map: RfmMap) -> void:
 	var seed := 0
 	for b in map.tiles:
 		seed += b
-	_jitter = jitter_table(seed)
+	_chance = chance_table(seed)
 	_compute_spans()
 	for row in ROWS:
 		for col in COLS:
@@ -156,28 +156,34 @@ func _forget_polygons() -> void:
 	_round_polys.clear()
 
 
-## The original's vegetation shift table for a map whose tile bytes add up to `seed` (`sub_4027C0`): MSVC's rand
-## (state × 214013 + 2531011; rand = state >> 16 & 0x7FFF), n-sided picks as (n × 2·rand) >> 16, four per entry (dx, dy
-## in px on −12…+12, then two values nothing uses). Entries are (dx, dy) px, x east, y south.
-static func jitter_table(seed: int) -> PackedVector2Array:
-	var out := PackedVector2Array()
-	out.resize(256)
+## The original's table of chance for a map whose tile bytes add up to `seed` (`sub_4027C0`): MSVC's rand (state ×
+## 214013 + 2531011; rand = state >> 16 & 0x7FFF), n-sided picks as (n × 2·rand) >> 16, 256 entries of four: how far a
+## plant is shifted (dx east, dy south, 0–24 for −12…+12 px), one nothing uses, and a die (0–255, `cell_die`).
+static func chance_table(seed: int) -> PackedByteArray:
+	var out := PackedByteArray()
 	var state := seed & 0xFFFFFFFF
 	for i in 256:
-		var picks := PackedInt32Array()
-		for n in [25, 25, 11, 256]:
+		for n: int in [25, 25, 11, 256]:
 			state = (state * 214013 + 2531011) & 0xFFFFFFFF
-			picks.append((n * 2 * ((state >> 16) & 0x7FFF)) >> 16)
-		out[i] = Vector2(picks[0] - 12, picks[1] - 12)
+			out.append((n * 2 * ((state >> 16) & 0x7FFF)) >> 16)
 	return out
+
+
+## The cell's die (0–255) in the original's table of chance, which picks between its pictures of a house (`sub_402B80`)
+## and how a crushed bush lies (`sub_4029E0`). `sub_4373F0`: another entry than the plant's shift.
+func cell_die(col: int, row: int) -> int:
+	if _chance.is_empty():
+		return 0
+	var i := row * COLS + col
+	return _chance[((i & 15) + ((i & 0x1E0) >> 1)) * 4 + 3]
 
 
 ## How far (wu, x east, z north) a cell's plant or rock stands off its centre; zero for anything else.
 func veg_offset(col: int, row: int) -> Vector2:
-	if not jitter or _jitter.is_empty() or not in_map(col, row) or _jittered_of[tiles[row * COLS + col]] == 0:
+	if not jitter or _chance.is_empty() or not in_map(col, row) or _jittered_of[tiles[row * COLS + col]] == 0:
 		return Vector2.ZERO
-	var e := _jitter[(row & 15) * 16 + (col & 15)]
-	return Vector2(e.x, -e.y) / PX_PER_WORLD
+	var e := ((row & 15) * 16 + (col & 15)) * 4
+	return Vector2(_chance[e] - 12, 12 - _chance[e + 1]) / PX_PER_WORLD
 
 
 func idx(col: int, row: int) -> int:

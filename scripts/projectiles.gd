@@ -311,7 +311,7 @@ func _place_visual(mi: MeshInstance3D, shot: Dictionary) -> void:
 		mi.rotate_object_local(Vector3.RIGHT, Time.get_ticks_msec() / 1000.0 * 14.0)  # tumbling
 	var shadow := mi.get_node_or_null("Shadow") as Node3D
 	if shadow:
-		var ground := TerrainView.WATER_Y + 0.02 if world.water_level(p.x, p.z) > 0 else 0.03
+		var ground := TerrainView.water_y() + 0.02 if world.water_level(p.x, p.z) > 0 else 0.03
 		shadow.global_position = Vector3(mi.position.x, ground, mi.position.z)
 		var long: bool = str(shot["weapon"]).contains("issile")
 		var flat_dir := Vector2(gv.x, gv.z)
@@ -485,7 +485,7 @@ func _explode(s: Dictionary, pos: Vector3, surface: Impact) -> void:
 			# A span that breaks throws its planks (`sub_402FD0`, `TerrainView`), which make their own splashes.
 			world.damage_cell(bc.x, bc.y, s["class"])
 	var on_water := surface == Impact.GROUND and pos.y <= 0.05 and world.water_level(pos.x, pos.z) > 0
-	var at := MapWorld.to_3d(pos.x, pos.z, maxf(pos.y, TerrainView.WATER_Y if on_water else 0.0))
+	var at := MapWorld.to_3d(pos.x, pos.z, maxf(pos.y, TerrainView.water_y() if on_water else 0.0))
 	var big: bool = s["missile"] or s["weapon"] == "grenade"
 	if on_water:
 		fx.splash(at)

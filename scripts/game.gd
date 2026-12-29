@@ -218,10 +218,11 @@ func start(entry: Dictionary, p_mode: int = Mode.SOLO) -> bool:
 	add_child(terrain)
 	terrain.build(world)
 	terrain.gate_shut.connect(func(at: Vector3) -> void: audio.play("GATECLOSE", at))  # on every peer, as the gates
-	var sky := SkyLife.new()
-	sky.name = "Sky"
-	add_child(sky)
-	sky.build(world)
+	if not OriginalArt.in_use():  # the original has no clouds or gulls
+		var sky := SkyLife.new()
+		sky.name = "Sky"
+		add_child(sky)
+		sky.build(world)
 	fx.name = "Fx"
 	add_child(fx)
 	# Debris landings (`sub_428A30`) run on every peer, so their sounds play locally.
@@ -315,7 +316,10 @@ func start(entry: Dictionary, p_mode: int = Mode.SOLO) -> bool:
 	# materials they show.
 	for seat in seats:
 		for kind in KINDS:
-			Models.vehicle_scene(kind, seat.team)
+			if OriginalArt.in_use():
+				Models.vehicle(kind, seat.team).free()
+			else:
+				Models.vehicle_scene(kind, seat.team)
 	Vehicle.prepare_materials()
 	Projectiles.prepare_materials()
 	_match_time = 0.0
@@ -395,6 +399,9 @@ func _build_environment() -> void:
 	e.ssao_enabled = true
 	e.ssao_radius = 1.5
 	e.ssao_intensity = 1.2
+	if OriginalArt.in_use():  # its colours as they are: no film look, no darkened corners
+		e.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+		e.ssao_enabled = false
 	env.environment = e
 	_environment = e
 	add_child(env)
@@ -413,6 +420,7 @@ func _build_environment() -> void:
 ## Turns the day-night cycle (`Daylight`) on or off for this match: on, from the morning; off, back in the
 ## scenery's own light at once. The player's own (Configure → Screen), so it can change while the match is paused.
 func set_daylight(on: bool) -> void:
+	on = on and not OriginalArt.in_use()  # the original's day never ends
 	if on == (daylight != null):
 		return
 	if not on:
@@ -543,10 +551,11 @@ func deploy(seat: Seat, kind: String) -> void:
 		seat.view.camera.target = v
 	if not is_inside_tree():
 		return
-	_after(Vehicle.RISE_TIME * 0.7, func() -> void:
-		for i in 6:
-			var a := TAU * i / 6.0
-			fx.puff(MapWorld.to_3d(seat.pad.x + cos(a) * 1.8, seat.pad.y + sin(a) * 1.8, 0.2), 0.6, Scenery.dust(Color(0.85, 0.75, 0.58, 0.6)), 1.0))
+	if not OriginalArt.in_use():
+		_after(Vehicle.RISE_TIME * 0.7, func() -> void:
+			for i in 6:
+				var a := TAU * i / 6.0
+				fx.puff(MapWorld.to_3d(seat.pad.x + cos(a) * 1.8, seat.pad.y + sin(a) * 1.8, 0.2), 0.6, Scenery.dust(Color(0.85, 0.75, 0.58, 0.6)), 1.0))
 	_update_music()
 
 
@@ -1251,7 +1260,7 @@ func _place_flag_nodes() -> void:
 				var afloat := world.surface(p.x, p.y) == "water"
 				_flag_part(flag, "Foot").visible = not afloat
 				var bob := sin(Time.get_ticks_msec() / 400.0 + team) * 0.06 if afloat else 0.0
-				node.position = MapWorld.to_3d(p.x, p.y, TerrainView.WATER_Y + bob if afloat else 0.0)
+				node.position = MapWorld.to_3d(p.x, p.y, TerrainView.water_y() + bob if afloat else 0.0)
 				node.rotation.y += 0.01
 				_mount_flag(flag, false)
 			"carried":
@@ -1370,8 +1379,11 @@ func _wave_flags() -> void:
 # ── presentation ──────────────────────────────────────────────────────────────
 
 
-## Dust behind vehicles on land, wakes on water, smoke from wrecks. Purely visual, so host and client both run it.
+## Dust behind vehicles on land, wakes on water, smoke from wrecks. Purely visual, so host and client both run it. The
+## original has none of it but the wakes, which are part of its vehicles (`OriginalVehicle`).
 func _tick_trails(dt: float) -> void:
+	if OriginalArt.in_use():
+		return
 	_trail_clock += dt
 	if _trail_clock < 0.07:
 		return
@@ -1397,9 +1409,9 @@ func _tick_trails(dt: float) -> void:
 				var bow := Vector2(v.x, v.z) + Vector2(sin(v.heading), cos(v.heading)) * v.radius * 0.6
 				for sgn in [-1.0, 1.0]:
 					var b: Vector2 = bow + side * sgn
-					fx.puff(MapWorld.to_3d(b.x, b.y, TerrainView.WATER_Y + 0.15), 0.3, Color(0.95, 0.99, 1.0, 0.8), 0.45)
-			fx.puff(MapWorld.to_3d(p.x, p.y, TerrainView.WATER_Y + 0.1), 0.45 * wake, Color(0.9, 0.97, 1.0, 0.7), 0.6)
-			fx.ripple(MapWorld.to_3d(p.x, p.y, TerrainView.WATER_Y + 0.04), (1.5 + speed * 0.12) * wake, 1.1)
+					fx.puff(MapWorld.to_3d(b.x, b.y, TerrainView.water_y() + 0.15), 0.3, Color(0.95, 0.99, 1.0, 0.8), 0.45)
+			fx.puff(MapWorld.to_3d(p.x, p.y, TerrainView.water_y() + 0.1), 0.45 * wake, Color(0.9, 0.97, 1.0, 0.7), 0.6)
+			fx.ripple(MapWorld.to_3d(p.x, p.y, TerrainView.water_y() + 0.04), (1.5 + speed * 0.12) * wake, 1.1)
 			continue
 		if speed < 2.5:
 			continue
@@ -1463,7 +1475,7 @@ func _downwash(v: Vehicle) -> void:
 	for i in 2:
 		var a := randf() * TAU
 		var r := randf_range(1.5, 3.2)
-		var y := TerrainView.WATER_Y + 0.1 if wet else 0.15
+		var y := TerrainView.water_y() + 0.1 if wet else 0.15
 		var c := Color(0.9, 0.96, 1.0, 0.55) if wet else Scenery.dust(Color(0.86, 0.74, 0.55, 0.35))
 		fx.puff(MapWorld.to_3d(v.x + cos(a) * r, v.z + sin(a) * r, y), 0.4, c, 0.7)
 
