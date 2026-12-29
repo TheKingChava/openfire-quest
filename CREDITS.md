@@ -2,9 +2,9 @@
 
 ## Return Fire
 
-Open Fire is a remake of Return Fire by Silent Software. The original's maps, sounds, music, films and vehicle icons
-come from the player's own copy at runtime; none of them are in this repository. The in-game Credits screen thanks the
-original team first.
+Open Fire is a remake of Return Fire by Silent Software. The original's maps, sounds, music, films and vehicle icons,
+and the art its Original graphics are drawn with, come from the player's own copy at runtime; none of them are in this
+repository. The in-game Credits screen thanks the original team first.
 
 ## Engine
 

@@ -5,7 +5,8 @@
 
   The version and the download links below are those of the latest release when this file was last edited. When the
   page opens, the script at the bottom asks GitHub for the latest release and fills in its version, date, files and
-  sizes, so a new release needs no edit here. The game's own update check and Recomp Launcher pick the same files by
+  sizes, so a new release needs no edit here. It also takes away the "Next release" tags of what came after the
+  version in their data-after. The game's own update check and Recomp Launcher pick the same files by
   name (OpenFire-v<version>-Windows-x64.zip, -macOS-universal.zip, -Linux-x64.tar.gz).
 -->
 <html lang="en">
@@ -461,6 +462,14 @@
         text-transform: uppercase;
         color: var(--sand);
       }
+      .modes em {
+        margin-left: 4px;
+        font: 500 12px/1.2 Oswald, sans-serif;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        white-space: nowrap;
+        color: var(--amber);
+      }
 
       .need {
         display: grid;
@@ -669,26 +678,26 @@
             <a
               class="plate"
               data-os="windows"
-              href="https://github.com/second-voyage/openfire/releases/download/v0.1.0/OpenFire-v0.1.0-Windows-x64.zip"
+              href="https://github.com/second-voyage/openfire/releases/download/v1.3.1/OpenFire-v1.3.1-Windows-x64.zip"
             >
               <b><u>W</u>indows</b>
-              <small><span data-size>39 MB</span> · zip</small>
+              <small><span data-size>40 MB</span> · zip</small>
             </a>
             <a
               class="plate"
               data-os="mac"
-              href="https://github.com/second-voyage/openfire/releases/download/v0.1.0/OpenFire-v0.1.0-macOS-universal.zip"
+              href="https://github.com/second-voyage/openfire/releases/download/v1.3.1/OpenFire-v1.3.1-macOS-universal.zip"
             >
               <b><u>m</u>acOS</b>
-              <small><span data-size>59 MB</span> · zip</small>
+              <small><span data-size>61 MB</span> · zip</small>
             </a>
             <a
               class="plate"
               data-os="linux"
-              href="https://github.com/second-voyage/openfire/releases/download/v0.1.0/OpenFire-v0.1.0-Linux-x64.tar.gz"
+              href="https://github.com/second-voyage/openfire/releases/download/v1.3.1/OpenFire-v1.3.1-Linux-x64.tar.gz"
             >
               <b><u>L</u>inux</b>
-              <small><span data-size>32 MB</span> · tar.gz</small>
+              <small><span data-size>34 MB</span> · tar.gz</small>
             </a>
             <a class="plate wide" href="https://recomplauncher.com/game/openfire">
               <b class="long"><u>R</u>ecomp Launcher</b>
@@ -701,11 +710,11 @@
           </div>
           <p class="hint">
             <span
-              ><span class="lamp" aria-hidden="true"></span>Open Fire <span data-version>0.1.0</span>
-              <span class="m">· <time data-date datetime="2026-12-11">11 Dec 2026</time></span></span
+              ><span class="lamp" aria-hidden="true"></span>Open Fire <span data-version>1.3.1</span>
+              <span class="m">· <time data-date datetime="2026-12-25">25 Dec 2026</time></span></span
             >
             <span>Feature complete</span>
-            <a data-notes href="https://github.com/second-voyage/openfire/releases/tag/v0.1.0">What’s new</a>
+            <a data-notes href="https://github.com/second-voyage/openfire/releases/tag/v1.3.1">What’s new</a>
             <a href="https://github.com/second-voyage/openfire/releases">All releases</a>
           </p>
         </nav>
@@ -728,7 +737,7 @@
                 width="1280"
                 height="720"
                 loading="lazy"
-                alt="Two players in split screen, a tank and a helicopter"
+                alt="Two players in split screen, a tank and a helicopter, each with its own dashboard"
               />
               <figcaption>Split screen</figcaption>
             </figure>
@@ -766,7 +775,7 @@
                 width="1280"
                 height="720"
                 loading="lazy"
-                alt="Winter: a base on the map Dawn Crossing under snow, with firs and snow falling"
+                alt="Winter: a walled base on a generated island under snow, with firs and snow falling"
               />
               <figcaption>Winter</figcaption>
             </figure>
@@ -804,6 +813,14 @@
                 <li><b>Random maps</b><span>A fresh island of bases, roads and walls whenever you want one</span></li>
                 <li><b>Winter</b><span>The same islands under snow, with firs for palms</span></li>
                 <li><b>Day and night</b><span>Dusk, a moonlit night and dawn pass over the match</span></li>
+                <li>
+                  <b>1996 graphics</b
+                  ><span
+                    >The battlefield in the original’s own art, read from your copy; switch at any time, even in the middle
+                    of a match <em data-after="1.3.1">Next release</em></span
+                  >
+                </li>
+                <li><b>1996 camera</b><span>The original’s view, close in and pulling back at speed, if you prefer it</span></li>
                 <li><b>Map editor</b><span>Paint your own maps and test-drive them at once</span></li>
                 <li><b>Hall of Fame</b><span>Best times per map, and 27 medals to earn</span></li>
               </ul>
@@ -956,6 +973,7 @@
               when.textContent = day.format(new Date(release.published_at));
             }
             for (const a of document.querySelectorAll("[data-notes]")) a.href = release.html_url;
+            for (const tag of document.querySelectorAll("[data-after]")) if (tag.dataset.after !== version) tag.remove();
             for (const asset of release.assets || []) {
               for (const [os, pattern] of Object.entries(files)) {
                 const plate = document.querySelector(`.plate[data-os="${os}"]`);

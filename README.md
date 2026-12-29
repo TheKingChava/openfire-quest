@@ -17,10 +17,11 @@ and drive it home in a jeep before they get yours.
 - **Tournament:** a second player in hotseat split screen on one keyboard (or two gamepads), or the computer on three
   skill levels.
 - **Online:** two computers over a LAN or the internet.
-- **Random maps:** a fresh map whenever you want one, built like the originals with several walled bases joined by roads: islands, atolls, bends and isthmuses, small to large.
-  Pick the size, the shape, how heavily it is defended, each side's fleet and whether anyone flies.
-- **Winter:** the same islands under snow, with firs for palms and snow falling. Pick it in Configure → Screen; it is
-  only how your own screen looks, so it works on every map and online.
+- **Random maps:** a fresh map whenever you want one, built like the originals with several walled bases joined by
+  roads: islands, atolls, bends and isthmuses, small to large. Pick the size, the shape, how heavily it is defended,
+  each side's fleet and whether anyone flies.
+- **Winter:** the same islands under snow, with firs for palms and snow falling. Pick it in Configure → Screen, in the
+  middle of a match too; it is only how your own screen looks, so it works on every map and online.
 - **Day and night:** set Time of day to Cycle in Configure → Screen and dusk, a moonlit night and dawn pass over the
   match, a day in ten minutes. Also only how your own screen looks: nothing is hidden at night.
 - **The original's camera:** set Camera to Original in Configure → Screen to play with the 1996 game's follow camera:
@@ -28,7 +29,9 @@ and drive it home in a jeep before they get yours.
   host's.
 - **The original's graphics:** set Graphics to Original in Configure → Screen and the battlefield is drawn with the 1996
   game's own art, read from your copy: the land, the buildings, the vehicles, the soldiers, the flags and the explosions.
-  It changes only your own screen, online too, and you can switch in the middle of a match: pause, CONFIGURE.
+  It changes only your own screen, online too, and you can switch in the middle of a match: pause, CONFIGURE. If your
+  files were read by 1.3.1 or earlier, the game fetches the art from your copy the first time you pick it; if the copy
+  has moved since, press LOCATE once more.
 - **The original's intro:** the logos and the burning title film play when the game starts, from your copy. Any key
   skips them; Configure → Startup turns them off. If your files were read by 1.1.1 or earlier, press LOCATE once more
   to bring them in.
@@ -37,19 +40,19 @@ and drive it home in a jeep before they get yours.
 
 | Split screen | Motor pool | Map editor |
 | --- | --- | --- |
-| ![Two players in split screen, a tank and a helicopter](docs/images/hotseat.jpg) | ![The motor pool: four bays and the lift](docs/images/motorpool.jpg) | ![The map editor with a generated island](docs/images/editor.jpg) |
+| ![Two players in split screen, a tank and a helicopter, each with its own dashboard](docs/images/hotseat.jpg) | ![The motor pool: four bays and the lift](docs/images/motorpool.jpg) | ![The map editor with a generated island](docs/images/editor.jpg) |
 
 | Winter | Day and night |
 | --- | --- |
-| ![Winter: a base on the map Dawn Crossing under snow, with firs and snow falling](docs/images/winter.jpg) | ![The same base at noon, dusk, night and dawn](docs/images/day-night.jpg) |
+| ![Winter: a walled base on a generated island under snow, with firs and snow falling](docs/images/winter.jpg) | ![The same base at noon, dusk, night and dawn](docs/images/day-night.jpg) |
 
 ## You need Return Fire
 
 <img src="docs/images/launcher.jpg" alt="The launcher asking for the game files" width="235" align="right">
 
 Open Fire ships none of the original's files. It plays the maps, sounds, music and films of **your own copy**
-of Return Fire for PC (1996). That can be the CD, a copy of its files, or a disc image (`.iso`, or `.cue`/`.bin`, or a
-`.zip` of either).
+of Return Fire for PC (1996), and draws the battlefield with its art if you ask it to. That can be the CD, a copy of its
+files, or a disc image (`.iso`, or `.cue`/`.bin`, or a `.zip` of either).
 
 **No CD?** Return Fire isn't sold any more, but the Internet Archive keeps a
 [disc image of the European release](https://archive.org/details/ReturnFireEuropeEnFrDeEsIt). Download its `.zip`
@@ -97,6 +100,9 @@ You start in the motor pool. Pick a vehicle and it rides the lift up to your bun
 - **Helicopter:** flies over everything; K switches between shells and missiles. It refuels only in the motor pool.
 - **ASV:** amphibious, fires missiles straight ahead (turn the whole vehicle to aim), lays mines (K). Once
   armed, a mine goes off under any vehicle, yours included.
+
+The console under the view shows your radar, fuel and ammo. Each vehicle has its own dashboard, laid out as in the
+original.
 
 Stop on any intact fuel or ammo depot pad to refill. To swap vehicles, stop on your bunker pad and press a fire button.
 A jeep bringing the enemy flag home wins just by driving onto the pad. Two-player games can start with a ceasefire of
