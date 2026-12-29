@@ -84,6 +84,7 @@ in this `OriginalImport.FORMAT`, it prints `progress 1 Already built`. Bump `FOR
 and the next release reads the CD again. A player who has deleted theirs keeps playing with the older files; raise
 `PLAYABLE_FORMAT` too when the game can't do without the new ones, and they are asked for the CD. Play passes `-- --play`: the
 launcher shows for a moment and presses PLAY by itself, so the disc image can go once the setup step has run.
+That is why `start` says `"opens": "game"`: Play must never wait for a press in our own launcher.
 `project.godot` flushes stdout on every print (`run/flush_stdout_on_print`): a release build would otherwise hold the
 setup step's lines back until it quits. Recomp
 Launcher's data folder (`RECOMPLAUNCHER_DATA`) takes the place of the user folder for saves, settings, editor maps and
@@ -96,6 +97,15 @@ sound effects, music): it edits them in `progress.json` (`settings/<key>`) befor
 the file. Keep those rows in step when a setting's key or values change. The disc's `dumps` entry is Redump's one PC
 disc, Return Fire (Europe) (En,Fr,De,Es,It) as a raw 2352-byte `.bin`: that dump gets the launcher's verified badge;
 any other copy still plays without it.
+
+`system` holds what the release's own programs ask for: the newest `GLIBC_` version `OpenFire.x86_64` links against
+(`objdump -T`), and the older of the two `minos` values in the macOS app (`otool -l`: 11 on Intel, 13 on Apple
+Silicon). Look again after a Godot upgrade.
+
+Keep the owner in `repo` the same as in the game's listing on recomplauncher.com (the developer hub). After the move to
+second-voyage the listing still said return-fire, and the site's catalog showed 1.4.1 without the file (`support`:
+`none`, so no Easy Setup, settings or saves before an install); 1.3.1, with matching owners, had them. The launcher
+itself only compares the repository's name, so installed copies weren't affected.
 
 Medals reach Recomp Achievements (`scripts/recomp_achievements.gd`). The launcher starts the game with `RL_SESSION`
 naming a Unix socket (macOS, Linux) or a named pipe (Windows), and the game sends JSON lines in the Recomp Achievements
