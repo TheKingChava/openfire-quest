@@ -61,6 +61,7 @@ var _needle := 0.0
 ## What was drawn last (`refresh`).
 var _still := []
 var _moving := []
+var _pointed := Minimap.NO_ONE
 
 
 func _init() -> void:
@@ -95,6 +96,9 @@ func refresh(dt: float) -> void:
 	if moving != _moving:
 		_moving = moving
 		_live.queue_redraw()
+	if radar.pointer != _pointed:
+		_pointed = radar.pointer
+		_front.queue_redraw()
 
 
 func _blink() -> bool:
@@ -130,6 +134,8 @@ func _place() -> void:
 	# The jeep never sees the map: the original's console has the dial there, and its beacon for a radar (`sub_416100`).
 	radar.visible = RADAR.has(kind)
 	if radar.visible:
+		radar.cells = RADAR[kind].size.y
+		radar.scope = kind == "helicopter"
 		var r := _wide(RADAR[kind])
 		radar.position = r.position * _k()
 		radar.size = r.size * _k()
@@ -540,7 +546,8 @@ func _instrument(i: int, c: Vector2) -> void:
 			_disc(c + Vector2(1.8, 2.2), 1.4, Color("e8801c"))
 
 
-## Over the helicopter's radar: a steel frame round a circle, with blue marks every 45°.
+## Over the helicopter's radar: a steel frame round a circle, with blue marks every 45°. They are its pointer's arrows
+## too, and light up yellow (`Minimap.pointer`).
 func _draw_front() -> void:
 	if kind != "helicopter":
 		return
@@ -563,5 +570,7 @@ func _draw_front() -> void:
 	for i in 8:
 		var d := Vector2.from_angle(i * PI / 4)
 		var out := 18.2 if i % 2 == 0 else 20.5
-		_front.draw_line(c + d * (r - 1.0), c + d * out, Color("1c36c8"), 1.7)
-		_front.draw_line(c + d * (r - 1.0), c + d * out, Color("5b7dff"), 0.6)
+		var lit := radar.pointer == Minimap.IN_RANGE or (radar.pointer != Minimap.NO_ONE and i == (radar.pointer + 6) % 8)
+		_front.draw_line(c + d * (r - 1.0), c + d * out, Minimap.ARROW if lit else Color("1c36c8"), 1.7)
+		if not lit:
+			_front.draw_line(c + d * (r - 1.0), c + d * out, Color("5b7dff"), 0.6)

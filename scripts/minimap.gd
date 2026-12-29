@@ -18,9 +18,27 @@ var markers: Array = []
 var radar_style := false
 var zoom_tiles := 0.0
 var center := Vector2.ZERO
-## Radar arrow (`radarArrow.ts`): world position of the other player's vehicle; an arrow at the radar edge points
-## to it while it is off the radar. Vector2.INF = none.
-var arrow_target := Vector2.INF
+
+## The radar's pointer to the other player's vehicle, worked out in the vehicle's tick (`sub_41A3F0`) and drawn by the
+## radar (`sub_415A70`): in range, a crosshair in the middle and all eight arrows round it; further off, the one arrow
+## that points their way. No one else counts, drones neither.
+const NO_ONE := -1
+const IN_RANGE := 8
+## How far a vehicle's range goes east and west, north and south, in the original's px (its defs' +684). The jeep has no
+## radar.
+const RANGE_PX := {"tank": Vector2(432, 432), "asv": Vector2(528, 464), "helicopter": Vector2(256, 256)}
+const PX_PER_UNIT := 8.0
+## It looks again once more ticks than this have gone by.
+const AIM_TICKS := 60
+const ARROW := Color("ffe500")
+const CROSSHAIR := Color("ffbc00")
+## NO_ONE, IN_RANGE or the arrow, 0–7: 0 north, clockwise.
+var pointer := NO_ONE
+var _aim_in := 0
+## How many of the original's px the radar's glass is high (`Dashboard.RADAR`).
+var cells := 32.0
+## The helicopter's round scope: its crosshair is another, and its arrows are marks on the frame (`Dashboard`).
+var scope := false
 ## Damage dot frame 0–15 (bigger = less armour), -1 when not showing.
 var damage_frame := -1
 var texture: ImageTexture
@@ -117,7 +135,7 @@ var _drawn := []
 var _cells_changed := 0
 
 
-## Redraw only when something it shows has changed: the markers, the radar's window, the off-screen arrow, the damage
+## Redraw only when something it shows has changed: the markers, the radar's window, the pointer, the damage
 ## dot, a found flag's blink, a flag house falling. Called every frame by the views instead of `queue_redraw`.
 func refresh() -> void:
 	var blink := false
@@ -125,7 +143,7 @@ func refresh() -> void:
 		if m.get("type") == "flag":  # only a found flag blinks
 			blink = fmod(Time.get_ticks_msec() / 1000.0, 0.6) >= 0.35
 			break
-	var now := [markers, center if radar_style else Vector2.ZERO, arrow_target, damage_frame, size, blink, _cells_changed]
+	var now := [markers, center if radar_style else Vector2.ZERO, pointer, damage_frame, size, blink, _cells_changed]
 	if now != _drawn:
 		_drawn = now.duplicate(true)
 		queue_redraw()
@@ -188,16 +206,71 @@ func _draw() -> void:
 		while y <= size.y:
 			draw_line(Vector2(0, y), Vector2(size.x, y), Color(0.45, 0.8, 1.0, 0.22))
 			y += step
-		if arrow_target != Vector2.INF:
-			var t := (_tile_of(arrow_target) - src.position) / src.size
-			if t.x < 0.0 or t.y < 0.0 or t.x > 1.0 or t.y > 1.0:
-				var d := (t - Vector2(0.5, 0.5)).normalized()
-				var tip := size * 0.5 + d * (minf(size.x, size.y) * 0.5 - 4.0)
-				var side := Vector2(-d.y, d.x)
-				draw_colored_polygon(PackedVector2Array([tip, tip - d * 11.0 + side * 6.0, tip - d * 11.0 - side * 6.0]), Color(1.0, 0.35, 0.25))
 		if damage_frame >= 0:
 			_draw_damage_dot()
+		_draw_pointer()
 	draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.6), false, 2.0)
+
+
+## What the pointer shows from `from` with the other player's vehicle at `to` (Vector2.INF: they have none out).
+static func point(kind: String, from: Vector2, to: Vector2) -> int:
+	if to == Vector2.INF or not RANGE_PX.has(kind):
+		return NO_ONE
+	var away := (to - from) * PX_PER_UNIT  # y is north
+	var near: Vector2 = RANGE_PX[kind]
+	if absf(away.x) <= near.x and absf(away.y) <= near.y:
+		return IN_RANGE
+	return posmod(floori(atan2(away.x, away.y) / TAU * 8.0 + 0.5), 8)
+
+
+## Every tick a vehicle is out: the pointer looks about once a second.
+func aim(kind: String, from: Vector2, to: Vector2) -> void:
+	if _aim_in > 0:
+		_aim_in -= 1
+		return
+	_aim_in = AIM_TICKS
+	pointer = point(kind, from, to)
+
+
+func stop_aiming() -> void:
+	pointer = NO_ONE
+	_aim_in = 0
+
+
+## In the original's px from the middle, its shapes (cels 1964, 1974 and 1976) at the edges of a radar of any width.
+func _draw_pointer() -> void:
+	if pointer == NO_ONE:
+		return
+	var k := size.y / cells
+	draw_set_transform(size * 0.5, 0.0, Vector2(k, k))
+	if not scope:
+		var edge := size * 0.5 / k - Vector2(2, 2)
+		for i in 8:
+			if pointer != IN_RANGE and pointer != i:
+				continue
+			var way := Vector2.from_angle(i * TAU / 8.0 - TAU / 4.0).sign() if i % 2 else Vector2.from_angle(i * TAU / 8.0 - TAU / 4.0).round()
+			var tip := way * edge
+			if i % 2:  # a corner
+				draw_colored_polygon(PackedVector2Array([tip, tip - Vector2(way.x * 4.0, 0), tip - Vector2(0, way.y * 4.0)]), ARROW)
+			else:
+				var side := Vector2(-way.y, way.x) * 2.5
+				draw_colored_polygon(PackedVector2Array([tip, tip - way * 3.0 + side, tip - way * 3.0 - side]), ARROW)
+	if pointer == IN_RANGE:
+		var arm := 3.5 if scope else 5.0
+		var half := 7.0
+		for x: float in [-1.0, 1.0]:
+			for y: float in [-1.0, 1.0]:
+				var corner := Vector2(x, y) * half
+				var line := ARROW if scope else CROSSHAIR
+				draw_rect(Rect2(corner, Vector2(-x * arm, -y)).abs(), line)
+				draw_rect(Rect2(corner, Vector2(-x, -y * arm)).abs(), line)
+		if scope:
+			for i in 4:
+				var way := Vector2.from_angle(i * TAU / 4.0).round()
+				var side := Vector2(-way.y, way.x)
+				draw_rect(Rect2(way * (half - 1.0) - side * 1.5, way + side * 3.0).abs(), ARROW)
+				draw_rect(Rect2(way * half - side * 0.5, way * 3.0 + side).abs(), ARROW)
+	draw_set_transform(Vector2.ZERO)
 
 
 ## Damage dot gradient by distance from the centre as a share of the full-size dot: a red core, through orange,

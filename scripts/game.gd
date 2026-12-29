@@ -1726,10 +1726,14 @@ func _update_views() -> void:
 		for d in hazards._drones:
 			m.append({"pos": d["pos"], "type": "drone", "team": 0})
 		view.minimap.markers = m
-		view.minimap.arrow_target = Vector2.INF
+		var them := Vector2.INF
 		for other in seats:
 			if other != seat and other.vehicle and not other.vehicle.is_destroyed():
-				view.minimap.arrow_target = Vector2(other.vehicle.x, other.vehicle.z)
+				them = Vector2(other.vehicle.x, other.vehicle.z)
+		if seat.vehicle and seat.vehicle.rising <= 0.0 and not seat.vehicle.is_destroyed():
+			view.minimap.aim(seat.vehicle.kind, Vector2(seat.vehicle.x, seat.vehicle.z), them)
+		else:
+			view.minimap.stop_aiming()
 	_update_ears()
 	_hold_loops(result < 0)
 

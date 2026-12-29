@@ -102,7 +102,8 @@ You start in the motor pool. Pick a vehicle and it rides the lift up to your bun
   armed, a mine goes off under any vehicle, yours included.
 
 The console under the view shows your radar, fuel and ammo. Each vehicle has its own dashboard, laid out as in the
-original.
+original. An arrow at the radar's edge points to the other player's vehicle, and a crosshair comes up when it is near.
+The jeep has no radar.
 
 Stop on any intact fuel or ammo depot pad to refill. To swap vehicles, stop on your bunker pad and press a fire button.
 A jeep bringing the enemy flag home wins just by driving onto the pad. Two-player games can start with a ceasefire of
