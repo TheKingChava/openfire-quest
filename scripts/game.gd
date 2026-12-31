@@ -2114,10 +2114,10 @@ func _win(team: int) -> void:
 		var who := seat.name if mode == Mode.SOLO else ("%s (%s)" % [seat.name, TeamPalette.team_name(seat.team)])
 		rows.append({"name": who, "color": TeamPalette.ui(seat.team), "lost": seat.lost, "structures": seat.structures})
 	var minutes := _match_time / 60.0
-	# Best times (`playerProgress.ts`): only a flag win by someone at this screen in single player or hotseat.
+	# Best times (`playerProgress.ts`): only a flag win by someone at this screen in solo, computer or hotseat play.
 	var new_best := false
 	var listed_map := not _unlisted_map()  # generated and editor maps keep no best times
-	if listed_map and _win_reason == "flag" and (mode == Mode.HOTSEAT or (mode == Mode.SOLO and won_locally)):
+	if listed_map and _win_reason == "flag" and (mode == Mode.HOTSEAT or (mode in [Mode.SOLO, Mode.VS_CPU] and won_locally)):
 		new_best = Progress.record_win(str(map_entry["id"]), minutes * 60.0)
 	if new_best:
 		subtitle += "\nNew best time: %s" % Progress.format_time(minutes * 60.0)

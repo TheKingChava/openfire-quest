@@ -113,6 +113,8 @@ To play against the computer, choose **Vs computer** on the mission screen, sele
 then choose **Start**. Choose **Training** to return to solo maps. Your units reveal the map as you explore.
 Choose a ceasefire of **Off**, **1**, **3**, **5**, or **10 minutes**; a headset countdown shows when you can damage
 the enemy.
+Capture the enemy flag to mark a campaign map complete and unlock later levels. Winning by eliminating the enemy
+fleet ends the match but does not count toward map completion.
 
 ## Internet multiplayer
 
