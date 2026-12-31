@@ -22,6 +22,13 @@ class PauseInput extends Node:
 			get_viewport().set_input_as_handled()
 
 
+class ResolutionProbe extends QuestTabletop:
+	var original := false
+
+	func set_eye_resolution(use_original: bool) -> void:
+		original = use_original
+
+
 func _initialize() -> void:
 	var action_set := ActionMap.get_action_set(0)
 	_check(ActionMap.get_action_set_count() == 1, "one Quest action set loads")
@@ -198,7 +205,42 @@ func _initialize() -> void:
 	_test_tracked_spawn_path()
 	await _test_controller_path()
 	await _test_original_shadow_path()
+	_test_resolution_selection()
 	_finish()
+
+
+func _test_resolution_selection() -> void:
+	var media := OS.get_environment("OPENFIRE_TEST_MEDIA")
+	if media == "":
+		return
+	var saved_override := GamePaths.data_override
+	var saved_dev := GamePaths.dev_media
+	var saved_forced := OriginalArt.forced
+	GamePaths.dev_media = false
+	GamePaths.data_override = "user://missing-quest-resolution-test"
+	GamePaths.refresh()
+	var main: Node = load("res://scripts/main.gd").new()
+	var probe := ResolutionProbe.new()
+	main.set("_quest_tabletop", probe)
+	OriginalArt.forced = OriginalArt.ORIGINAL
+	main.call("_relook")
+	_check(not probe.original, "missing Original art keeps the Open Fire eye resolution")
+	GamePaths.data_override = media
+	GamePaths.refresh()
+	main.call("_relook")
+	_check(probe.original, "selecting available Original art raises the menu eye resolution")
+	main.call("_use_look")
+	_check(probe.original and OriginalArt.in_use(), "starting with Original art keeps its eye resolution")
+	OriginalArt.forced = OriginalArt.OPEN_FIRE
+	main.call("_use_look")
+	_check(not probe.original and not OriginalArt.in_use(), "switching to Open Fire restores its eye resolution")
+	main.get("_ui").free()
+	main.free()
+	probe.free()
+	OriginalArt.forced = saved_forced
+	GamePaths.data_override = saved_override
+	GamePaths.dev_media = saved_dev
+	GamePaths.refresh()
 
 
 ## Whatever the table's turn, the player's side and the vehicle's heading, the left stick drives the way it points.

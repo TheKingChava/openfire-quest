@@ -147,7 +147,7 @@ func _ready() -> void:
 		var tabletop := QuestTabletop.new()
 		tabletop.name = "QuestTabletop"
 		add_child(tabletop)
-		if tabletop.initialize(get_viewport()):
+		if tabletop.initialize(get_viewport(), OriginalArt.wanted()):
 			_quest_tabletop = tabletop
 		else:
 			tabletop.queue_free()
@@ -161,6 +161,7 @@ func _ready() -> void:
 		if not bool(Progress.setting("quest_original_default", false)):
 			Progress.set_setting(OriginalArt.SETTING, OriginalArt.ORIGINAL)
 			Progress.set_setting("quest_original_default", true)
+		_quest_tabletop.set_eye_resolution(OriginalArt.wanted())
 		Audio.tabletop = true
 		Audio.warm_up()  # no title screen here to read the sounds behind
 	if _args.has("prepare"):
@@ -2165,11 +2166,15 @@ func _set_status(text: String, lamp: Color = Color.TRANSPARENT) -> void:
 func _use_look() -> void:
 	OriginalArt.use(OriginalArt.wanted())
 	Scenery.use(Scenery.TROPICAL if OriginalArt.in_use() else Scenery.wanted())
+	if _quest_tabletop:
+		_quest_tabletop.set_eye_resolution(OriginalArt.in_use())
 
 
 ## The graphics or the scenery were picked: a match under way takes them at once.
 func _relook() -> void:
 	if not is_instance_valid(_game):
+		if _quest_tabletop:
+			_quest_tabletop.set_eye_resolution(OriginalArt.wanted())
 		return
 	var was := [OriginalArt.in_use(), Scenery.in_use()]
 	_use_look()

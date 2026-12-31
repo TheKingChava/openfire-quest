@@ -13,6 +13,7 @@ const POOL_DEADZONE := 0.55
 const HEAD_GAZE_PULL := 0.2
 const STEER_GAIN := 2.5
 const EYE_RESOLUTION := 1.15
+const ORIGINAL_EYE_RESOLUTION := 1.30
 const CHASE_SCALE := 0.25
 ## Startup panel width; during a match its full width matches the map's long edge.
 const PANEL_WIDTH := 1.2
@@ -66,18 +67,18 @@ var _zoom_start := 1.0
 var _yaw_start := 0.0
 
 
-func initialize(viewport: Viewport) -> bool:
+func initialize(viewport: Viewport, original: bool = false) -> bool:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	var xr_interface := XRServer.find_interface("OpenXR")
 	if xr_interface == null:
 		push_error("Meta Quest export could not find the OpenXR interface.")
 		return false
+	set_eye_resolution(original)
 	if not xr_interface.is_initialized() and not xr_interface.initialize():
 		push_error("OpenXR could not initialize. Check the Quest runtime and Android XR export settings.")
 		return false
 	if xr_interface is OpenXRInterface:
-		xr_interface.render_target_size_multiplier = EYE_RESOLUTION
-		print("Quest eye buffer: ", xr_interface.get_render_target_size(), " (", EYE_RESOLUTION, "x)")
+		print("Quest eye buffer: ", xr_interface.get_render_target_size(), " (", xr_interface.render_target_size_multiplier, "x)")
 		xr_interface.pose_recentered.connect(_request_spawn)
 	XRServer.reference_frame_changed.connect(_request_spawn)
 
@@ -128,6 +129,16 @@ func initialize(viewport: Viewport) -> bool:
 	left_controller = _make_controller(origin, "LeftController", "left_hand")
 	right_controller = _make_controller(origin, "RightController", "right_hand")
 	return true
+
+
+func set_eye_resolution(original: bool) -> void:
+	var xr := XRServer.find_interface("OpenXR")
+	if xr is OpenXRInterface:
+		var multiplier := ORIGINAL_EYE_RESOLUTION if original else EYE_RESOLUTION
+		if not is_equal_approx(xr.render_target_size_multiplier, multiplier):
+			xr.render_target_size_multiplier = multiplier
+			if xr.is_initialized():
+				print("Quest eye buffer: ", xr.get_render_target_size(), " (", multiplier, "x)")
 
 
 func place_game(game: Node3D) -> void:
