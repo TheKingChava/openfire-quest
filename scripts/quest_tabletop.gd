@@ -33,6 +33,7 @@ var _needs_spawn := true
 var _spawn_wait := 0.25
 var _placement_telemetry_pending := false
 var _window: Viewport
+var _keyboard: QuestKeyboard
 var _laser: MeshInstance3D
 ## Where on the window the laser last pointed, in its own pixels.
 var _pointed := Vector2.ZERO
@@ -116,6 +117,9 @@ func initialize(viewport: Viewport, original: bool = false) -> bool:
 	origin.name = "XROrigin"
 	headset.add_child(origin)
 	_window = viewport
+	_keyboard = QuestKeyboard.new()
+	add_child(_keyboard)
+	_keyboard.setup(viewport)
 	_panel = _make_panel(viewport)
 	_panel.visible = false
 	origin.add_child(_panel)
@@ -616,15 +620,18 @@ func _process(_delta: float) -> void:
 	var back := left_controller.is_button_pressed("back") or (_in_menu() and right_controller.is_button_pressed("back"))
 	if back != bool(_button_states.get("back", false)):
 		_button_states["back"] = back
-		var key := InputEventKey.new()
-		key.keycode = KEY_ESCAPE
-		key.physical_keycode = KEY_ESCAPE
-		key.pressed = back
-		Input.parse_input_event(key)
+		if back and _keyboard and _keyboard.visible:
+			_keyboard.close()
+		else:
+			var key := InputEventKey.new()
+			key.keycode = KEY_ESCAPE
+			key.physical_keycode = KEY_ESCAPE
+			key.pressed = back
+			Input.parse_input_event(key)
 	_set_joy_button("secondary", JOY_BUTTON_B, left_controller.get_float("secondary") > 0.2)
 	_set_joy_button("tertiary", JOY_BUTTON_X, left_controller.is_button_pressed("tertiary") or right_controller.is_button_pressed("tertiary"))
 	_set_joy_button("pause", JOY_BUTTON_START, _in_menu() and left_controller.is_button_pressed("pause"))
-	_update_pool_direction(left_controller.get_vector2("drive"))
+	_update_pool_direction(Vector2.ZERO if _keyboard and _keyboard.visible else left_controller.get_vector2("drive"))
 
 
 func _sprite_facing_active() -> bool:
