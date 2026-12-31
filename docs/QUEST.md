@@ -115,6 +115,11 @@ On the mission screen choose **Online**, then Host or Join and use the six-lette
 Quest build and their own matching imported PC game maps. Internet rendezvous and relay depend on an external service;
 two physical headsets on separate networks have not yet been verified. LAN is also supported.
 
+Each headset has its own tabletop and exploration: only your own base and vehicles reveal your map. Unexplored enemy
+units and map markers are hidden, and sounds from unexplored positions are suppressed. Exploration is local
+presentation, not a network security boundary; it does not change the shared simulation. There is no split screen:
+each player can independently switch between tabletop and chase with the right-stick click, keeping their own reveal.
+
 ## Updating and troubleshooting
 
 - Install an update signed with the same key using `adb install -r` (or your sideloading tool's update option). Do not

@@ -294,6 +294,9 @@ func _strike_drone(pos: Vector3, reach: float, damage: float) -> bool:
 
 
 func _engine_volume(v: float) -> void:
+	if FogOfWar.current and FogOfWar.current.private_online:
+		_engine.stop()
+		return
 	if v <= 0.0 or not Progress.setting("sound", true):
 		_engine.stop()
 		return

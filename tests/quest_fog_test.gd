@@ -62,9 +62,44 @@ func _initialize() -> void:
 	game.add_child(boundary)
 	fog._cull_geometry()
 	_check(boundary.layers == 0, "objects crossing into an unexplored tile remain concealed")
+	fog.private_online = true
+	var light := OmniLight3D.new()
+	light.position = MapWorld.to_3d(120, 120)
+	game.add_child(light)
+	fog._cull_geometry()
+	_check(light.light_cull_mask == 0, "unexplored multiplayer effects cannot illuminate the battlefield")
+	_check(not Audio.allows_position(MapWorld.to_3d(120, 120)), "unexplored multiplayer sounds are suppressed")
+	_check(Audio.allows_position(MapWorld.to_3d(world.cell_center(cell.x, cell.y).x, world.cell_center(cell.x, cell.y).y)),
+		"explored multiplayer sounds remain audible")
+	_check(not fog.is_explored(Vector2(MapWorld.HALF + 10, 0)), "outside-map multiplayer positions remain hidden")
+	game._fog = fog
+	var seat := Game.Seat.new()
+	var jeep := Vehicle.new()
+	jeep.kind = "jeep"
+	jeep.health = 100.0
+	var jeep_pos := world.cell_center(cell.x, cell.y)
+	jeep.x = jeep_pos.x
+	jeep.z = jeep_pos.y
+	jeep.heading = atan2(120.0 - jeep.x, 120.0 - jeep.z)
+	seat.vehicle = jeep
+	seat.has_pad = false
+	game.flags = [{}, {"state": "ground", "pos": Vector2(120, 120)}]
+	_check(game._beacon(seat) == "off", "jeep beacon cannot locate an unexplored enemy flag")
+	fog.reveal(Vector2(120, 120), 1)
+	fog._cull_geometry()
+	_check(light.light_cull_mask != 0 and Audio.allows_position(MapWorld.to_3d(120, 120)),
+		"revealing a multiplayer effect restores its light and sound")
+	_check(game._beacon(seat) == "flag_locked", "jeep beacon resumes after the flag is explored")
+	jeep.free()
+	game.flags.clear()
+	fog.private_online = false
 	if OS.get_environment("OPENFIRE_TEST_MEDIA") != "":
 		GamePaths.data_override = OS.get_environment("OPENFIRE_TEST_MEDIA")
 		_check(OriginalArt.use(true), "private Original graphics load")
+		fog.private_online = true
+		fog._cull_geometry()
+		_check(newcomer.layers == 0, "Original multiplayer hides unexplored dynamic objects")
+		fog.private_online = false
 		fog._cull_geometry()
 		_check(newcomer.layers == 1, "switching to Original restores sprite visibility handling")
 		var troops := Troops.new()

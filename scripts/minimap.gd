@@ -181,7 +181,7 @@ func _draw() -> void:
 			draw_line(p - Vector2(arm, 0), p + Vector2(arm, 0), TeamPalette.turret(team), 1.0)
 			draw_line(p - Vector2(0, arm), p + Vector2(0, arm), TeamPalette.turret(team), 1.0)
 	for m in markers:
-		if fog and m.get("type") in ["flag", "drone"] and not fog.is_explored(m["pos"]):
+		if fog and (fog.private_online or m.get("type") in ["flag", "drone"]) and not fog.is_explored(m["pos"]):
 			continue
 		var p: Vector2 = to_screen.call(_tile_of(m["pos"]))
 		var team: int = clampi(int(m.get("team", 0)), 0, 1)

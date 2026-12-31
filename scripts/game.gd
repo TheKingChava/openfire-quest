@@ -308,7 +308,7 @@ func start(entry: Dictionary, p_mode: int = Mode.SOLO) -> bool:
 		flags.append(flag)
 
 	_build_views()
-	if quest_controls and mode == Mode.SOLO and TABLETOP_FOG:
+	if quest_controls and mode in [Mode.SOLO, Mode.HOST, Mode.CLIENT] and TABLETOP_FOG:
 		_add_fog()
 	set_daylight(Daylight.wanted())
 	_build_snow()
@@ -540,6 +540,7 @@ func set_daylight(on: bool) -> void:
 func _add_fog() -> void:
 	var fog := FogOfWar.new()
 	fog.name = "FogOfWar"
+	fog.private_online = mode in [Mode.HOST, Mode.CLIENT]
 	add_child(fog)
 	fog.setup(world.land_rect().grow(TABLETOP_SEA_TILES).intersection(Rect2i(0, 0, MapWorld.COLS, MapWorld.ROWS)))
 	for seat in seats:
@@ -1157,11 +1158,14 @@ func _on_cell_changed(col: int, row: int) -> void:
 			flag["relocations"] -= 1
 		if Vector2i(col, row) == flag["building"] and world.cell_stage(col, row) == MapWorld.Stage.DESTROYED:
 			# The real flag house falls: a choir (decoys stay silent).
-			_after(0.14, func() -> void: _sfx_all("hallelujah"))
+			var sound_pos := world.cell_center(col, row)
+			var sound_at := MapWorld.to_3d(sound_pos.x, sound_pos.y)
+			_after(0.14, func() -> void: _sfx_all("hallelujah", null, sound_at))
 			_flag_look(team, world.cell_center(col, row))
 		if Vector2i(col, row) == flag["building"] and flag["state"] == "hidden" and world.cell_stage(col, row) >= MapWorld.Stage.DAMAGED:
 			flag["state"] = "ground"
-			_sfx_all("DING")
+			var sound_pos := world.cell_center(col, row)
+			_sfx_all("DING", null, MapWorld.to_3d(sound_pos.x, sound_pos.y))
 
 
 ## Original `sub_419390`: when the real flag house falls, the attacker's camera looks at the flag for 120 ticks, if
@@ -1173,7 +1177,8 @@ func _flag_look(flag_team: int, at: Vector2) -> void:
 		if Vector2(seat.vehicle.x, seat.vehicle.z).distance_to(at) >= 320.0 / MapWorld.PX_PER_WORLD:
 			continue
 		if seat.view:
-			seat.view.camera.look_at_for(MapWorld.to_3d(at.x, at.y))
+			if _fog == null or not _fog.private_online or _fog.is_explored(at):
+				seat.view.camera.look_at_for(MapWorld.to_3d(at.x, at.y))
 		elif mode == Mode.HOST and net_ready:
 			_to_client("net_flag_look", [seat.slot, at])
 
@@ -1181,6 +1186,8 @@ func _flag_look(flag_team: int, at: Vector2) -> void:
 @rpc("authority", "call_remote", "reliable")
 func net_flag_look(slot: int, at: Vector2) -> void:
 	if _late(net_flag_look.bind(slot, at)):
+		return
+	if _fog and _fog.private_online and not _fog.is_explored(at):
 		return
 	for seat in seats:
 		if seat.slot == slot and seat.view:
@@ -1760,11 +1767,15 @@ func _update_views() -> void:
 				m.append({"pos": Vector2(other.vehicle.x, other.vehicle.z), "type": "heli" if other.vehicle.kind == "helicopter" else "vehicle", "team": other.team})
 		for d in hazards._drones:
 			m.append({"pos": d["pos"], "type": "drone", "team": 0})
+		if _fog and _fog.private_online:
+			m = m.filter(func(marker: Dictionary) -> bool: return _fog.is_explored(marker["pos"]))
 		view.minimap.markers = m
 		var them := Vector2.INF
 		for other in seats:
 			if other != seat and other.vehicle and not other.vehicle.is_destroyed():
-				them = Vector2(other.vehicle.x, other.vehicle.z)
+				var other_at := Vector2(other.vehicle.x, other.vehicle.z)
+				if _fog == null or not _fog.private_online or _fog.is_explored(other_at):
+					them = other_at
 		if seat.vehicle and seat.vehicle.rising <= 0.0 and not seat.vehicle.is_destroyed():
 			view.minimap.aim(seat.vehicle.kind, Vector2(seat.vehicle.x, seat.vehicle.z), them)
 		else:
@@ -1816,7 +1827,10 @@ func _hold_loops(on: bool) -> void:
 			audio.hold(key, "HELI", v.sound_at(), v.rotor_pitch())
 		else:
 			audio.hold(key, ENGINE[v.kind][0], v.sound_at(), engine_pitch(v))
-	if not on or hazards._drones.is_empty():
+	var audible_drones := hazards._drones
+	if _fog and _fog.private_online:
+		audible_drones = hazards._drones.filter(func(d: Dictionary) -> bool: return _fog.is_explored(d["pos"]))
+	if not on or audible_drones.is_empty():
 		audio.hold("drones", "")
 		return
 	var views: Array[FollowCamera] = []
@@ -1825,14 +1839,14 @@ func _hold_loops(on: bool) -> void:
 			views.append(seat.view.camera)
 	views.sort_custom(func(a: FollowCamera, b: FollowCamera) -> bool: return a.pane < b.pane)
 	if not audio.is_holding("drones"):
-		var first: Vector2 = hazards._drones[0]["pos"]
+		var first: Vector2 = audible_drones[0]["pos"]
 		_hum_left = MapWorld.to_3d(first.x, first.y, Hazards.DRONE_ALTITUDE)
 		_hum_right = _hum_left
 	# `sub_432DA0`, as each drone ticks: the left ear's source is the drone nearest the first view's point. The second
 	# view's takes a drone nearer to it than the nearest yet is to the first view (the original compares with the
 	# wrong one), so it can lag behind.
 	var best := INF
-	for d in hazards._drones:
+	for d in audible_drones:
 		var p: Vector2 = d["pos"]
 		var at := MapWorld.to_3d(p.x, p.y, Hazards.DRONE_ALTITUDE)
 		var px := Vector2(at.x, at.z) * MapWorld.PX_PER_WORLD
@@ -1968,7 +1982,7 @@ func _beacon(seat: Seat) -> String:
 	var fwd := Vector2(sin(v.heading), cos(v.heading))
 	var here := Vector2(v.x, v.z)
 	var enemy := flags[1 - seat.team]
-	if enemy["state"] == "ground":
+	if enemy["state"] == "ground" and (_fog == null or not _fog.private_online or _fog.is_explored(enemy["pos"])):
 		var to: Vector2 = enemy["pos"] - here
 		var dot := fwd.dot(to.normalized()) if to.length() > 0.01 else 1.0
 		if dot > 0.0:
@@ -1987,6 +2001,8 @@ func _beacon(seat: Seat) -> String:
 
 ## Shake every local view whose vehicle is near a blast (distance in world units).
 func _shake_near(at: Vector2, amount: float, reach: float = 22.0) -> void:
+	if _fog and _fog.private_online and not _fog.is_explored(at):
+		return
 	for seat in seats:
 		if seat.view == null or seat.vehicle == null:
 			continue
@@ -1997,10 +2013,14 @@ func _shake_near(at: Vector2, amount: float, reach: float = 22.0) -> void:
 
 ## A sound for everyone: where it happens (`at`, a world point, heard by each ear by its distance; `Audio.play`), or flat
 ## for null. Online, the guest hears it from its own view.
-func _sfx_all(name_: String, at: Variant = null) -> void:
-	audio.play(name_, at)
+func _sfx_all(name_: String, at: Variant = null, visibility_at: Variant = null) -> void:
+	if Audio.allows_position(visibility_at):
+		audio.play(name_, at)
 	if mode == Mode.HOST and net_ready:
-		_to_client("net_sfx", [name_, at])
+		if _fog and _fog.private_online and visibility_at != null:
+			_to_client("net_sfx", [name_, at, visibility_at])
+		else:
+			_to_client("net_sfx", [name_, at])
 
 
 ## A flat sound for `seat`'s player alone: the bunker's clicks and lift, the beacon's lock.
@@ -2429,10 +2449,11 @@ func net_fx(kind: String, at: Vector3, scale_: float) -> void:
 
 
 @rpc("authority", "call_remote", "reliable")
-func net_sfx(name_: String, at: Variant = null) -> void:
-	if _late(net_sfx.bind(name_, at)):
+func net_sfx(name_: String, at: Variant = null, visibility_at: Variant = null) -> void:
+	if _late(net_sfx.bind(name_, at, visibility_at)):
 		return
-	audio.play(name_, at)
+	if Audio.allows_position(visibility_at):
+		audio.play(name_, at)
 
 
 ## Online host: the joining player's name arrives after the match has started.

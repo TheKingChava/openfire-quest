@@ -17,6 +17,7 @@ var version := 0
 ## One pixel per tile, opaque where unexplored.
 var texture: ImageTexture
 var mask_texture: ImageTexture
+var private_online := false
 
 var _image: Image
 var _mask_image: Image
@@ -25,6 +26,8 @@ var _dirty := false
 var _last := {}
 var _geometry := {}
 var _hidden := {}
+var _lights := {}
+var _hidden_lights := {}
 
 
 ## `area` is the part of the map (in tiles) that gets covered.
@@ -56,13 +59,16 @@ func _track_tree(node: Node) -> void:
 
 
 func _track_node(node: Node) -> void:
-	if node is GeometryInstance3D and get_parent().is_ancestor_of(node):
+	if (node is GeometryInstance3D or node is OmniLight3D) and get_parent().is_ancestor_of(node):
 		var ancestor := node.get_parent()
 		while ancestor != get_parent():
 			if ancestor is Viewport or ancestor is CanvasLayer:
 				return
 			ancestor = ancestor.get_parent()
-		_geometry[node] = true
+		if node is GeometryInstance3D:
+			_geometry[node] = true
+		else:
+			_lights[node] = true
 
 
 func _untrack_node(node: Node) -> void:
@@ -70,10 +76,15 @@ func _untrack_node(node: Node) -> void:
 		(node as GeometryInstance3D).layers = _hidden[node]
 		_hidden.erase(node)
 	_geometry.erase(node)
+	if _hidden_lights.has(node):
+		(node as OmniLight3D).light_cull_mask = _hidden_lights[node]
+		_hidden_lights.erase(node)
+	_lights.erase(node)
 
 
 func _cull_geometry() -> void:
-	if OriginalArt.in_use():
+	var original := OriginalArt.in_use()
+	if original and not private_online:
 		_restore_geometry()
 		return
 	var game := get_parent() as Game
@@ -85,19 +96,26 @@ func _cull_geometry() -> void:
 		skip[item] = true
 	var inverse := game.global_transform.affine_inverse()
 	for item: GeometryInstance3D in _geometry.keys():
+		if original and terrain.is_ancestor_of(item):
+			if _hidden.has(item):
+				item.layers = _hidden[item]
+				_hidden.erase(item)
+			continue
 		if skip.has(item):
-			_hidden.erase(item)
+			if _hidden.has(item):
+				item.layers = _hidden[item]
+				_hidden.erase(item)
 			_geometry.erase(item)
 			continue
 		if item.get_parent() == terrain and \
 				(item.name.begins_with("Chunk_") or item.name in ["Water", "SeaFloor", "Kerbs"]):
 			continue
 		var bounds := (inverse * item.global_transform) * item.get_aabb()
-		var hidden := false
 		var col_start := floori((bounds.position.x + MapWorld.HALF) / MapWorld.TILE)
 		var col_end := floori((bounds.end.x + MapWorld.HALF) / MapWorld.TILE)
 		var row_start := floori((bounds.position.z + MapWorld.HALF) / MapWorld.TILE)
 		var row_end := floori((bounds.end.z + MapWorld.HALF) / MapWorld.TILE)
+		var hidden := private_online and (col_start < 0 or row_start < 0 or col_end >= MapWorld.COLS or row_end >= MapWorld.ROWS)
 		for row in range(maxi(0, row_start), mini(MapWorld.ROWS - 1, row_end) + 1):
 			for col in range(maxi(0, col_start), mini(MapWorld.COLS - 1, col_end) + 1):
 				if explored[row * MapWorld.COLS + col] == 0:
@@ -111,6 +129,16 @@ func _cull_geometry() -> void:
 		elif not hidden and _hidden.has(item):
 			item.layers = _hidden[item]
 			_hidden.erase(item)
+	if private_online:
+		for light: OmniLight3D in _lights:
+			var at := inverse * light.global_position
+			var hidden := not is_explored(Vector2(at.x, -at.z))
+			if hidden and not _hidden_lights.has(light):
+				_hidden_lights[light] = light.light_cull_mask
+				light.light_cull_mask = 0
+			elif not hidden and _hidden_lights.has(light):
+				light.light_cull_mask = _hidden_lights[light]
+				_hidden_lights.erase(light)
 
 
 func _restore_geometry() -> void:
@@ -118,6 +146,10 @@ func _restore_geometry() -> void:
 		if is_instance_valid(item):
 			item.layers = _hidden[item]
 	_hidden.clear()
+	for light: OmniLight3D in _hidden_lights:
+		if is_instance_valid(light):
+			light.light_cull_mask = _hidden_lights[light]
+	_hidden_lights.clear()
 
 
 ## Clears the fog within `radius` tiles of a game position.
@@ -157,7 +189,7 @@ func is_explored(at: Vector2) -> bool:
 	var col := floori((at.x + MapWorld.HALF) / MapWorld.TILE)
 	var row := floori((MapWorld.HALF - at.y) / MapWorld.TILE)
 	if col < 0 or row < 0 or col >= MapWorld.COLS or row >= MapWorld.ROWS:
-		return true
+		return not private_online
 	return explored[row * MapWorld.COLS + col] == 1
 
 

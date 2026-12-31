@@ -176,6 +176,13 @@ func toggle_view() -> void:
 	_chase_requested = not _chase_requested
 
 
+func _read_view_toggle() -> void:
+	var view_pressed := right_controller.is_button_pressed("view_mode")
+	if view_pressed and not bool(_button_states.get("view_mode", false)):
+		toggle_view()
+	_button_states["view_mode"] = view_pressed
+
+
 func _local_vehicle() -> Vehicle:
 	if not is_instance_valid(_game) or not (_game is Game):
 		return null
@@ -576,10 +583,7 @@ func _process(_delta: float) -> void:
 		_placement_telemetry_pending = false
 		_log_placement("camera-frame", _tracked_head())
 	_update_spawn(_delta)
-	var view_pressed := right_controller.is_button_pressed("view_mode")
-	if view_pressed and not bool(_button_states.get("view_mode", false)):
-		toggle_view()
-	_button_states["view_mode"] = view_pressed
+	_read_view_toggle()
 	_update_view(_delta)
 	RenderingServer.global_shader_parameter_set("quest_sprite_facing", _sprite_facing_active())
 	RenderingServer.global_shader_parameter_set("tabletop_active", is_instance_valid(_game))

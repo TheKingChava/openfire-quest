@@ -216,6 +216,8 @@ const FLOOR_DB := -80.0
 ## distance (`set_ears`), or null for a flat sound, full on both speakers (the bunker, the beacon, the laugh). A sound
 ## asked for while all 15 voices play, or that no ear can hear, is dropped, as in the original.
 func play(sound: String, at: Variant = null) -> void:
+	if not allows_position(at):
+		return
 	if sound == "hallelujah" and music_on and has_music("discovery"):
 		once("discovery")  # the original plays the flag house's Hallelujah as music, in full; the choir is for music off
 		return
@@ -232,7 +234,7 @@ func play(sound: String, at: Variant = null) -> void:
 ## hum, `sub_40EF80`). A loop asked for while every voice plays waits for one.
 func hold(key: String, sound: String, at: Variant = null, pitch: float = 1.0, at_right: Variant = null) -> void:
 	var v: SoundMix.Voice = _held.get(key)
-	var off: bool = sound == "" or not _audible or not is_inside_tree() or not Progress.setting("sound", true)
+	var off: bool = sound == "" or not allows_position(at) or not allows_position(at_right) or not _audible or not is_inside_tree() or not Progress.setting("sound", true)
 	if v != null and (off or v.ended or v.record != sound):
 		_stop(v)
 		_held.erase(key)
@@ -257,6 +259,11 @@ func hold(key: String, sound: String, at: Variant = null, pitch: float = 1.0, at
 ## Whether the loop `key` is going (`hold`).
 func is_holding(key: String) -> bool:
 	return _held.has(key)
+
+
+static func allows_position(at: Variant) -> bool:
+	var fog := FogOfWar.current
+	return at == null or fog == null or not fog.private_online or fog.is_explored(Vector2(at.x, -at.z))
 
 
 ## Where the ears are, in px (`SoundMix.px`, z the height): one player's view hears with two, ten px either side of

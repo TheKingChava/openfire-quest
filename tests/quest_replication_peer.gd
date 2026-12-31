@@ -35,7 +35,17 @@ func _initialize() -> void:
 	OriginalImport._store(original.path_join("maps/1player/level1/rfmap001.rfm"), RfmMap.blank().to_bytes())
 	OriginalImport._store(original.path_join(OriginalImport.MANIFEST), JSON.stringify({"format": OriginalImport.PLAYABLE_FORMAT, "maps": 1, "art": false}).to_utf8_buffer())
 	OriginalImport._store(original.path_join(".ready"), "ready".to_utf8_buffer())
-	OriginalArt.forced = "openfire"
+	OriginalArt.forced = str(args.get("graphics", "openfire"))
+	if OriginalArt.forced == "original":
+		var scratch := GamePaths.data_override
+		GamePaths.data_override = OS.get_environment("OPENFIRE_TEST_MEDIA")
+		GamePaths.refresh()
+		if not OriginalArt.use(true):
+			_check(false, "Original graphics require a private PC import")
+			_finish()
+			return
+		GamePaths.data_override = scratch
+		GamePaths.refresh()
 	await process_frame
 	_branch = Node.new()
 	_branch.name = "Peer"
@@ -47,9 +57,12 @@ func _initialize() -> void:
 	_controls._table_position = Vector3(2, 0.8, -3) if _role == "host" else Vector3(-1, 1.1, 2)
 	_controls._yaw = 0.7 if _role == "host" else -1.2
 	_controls._zoom = 0.7 if _role == "host" else 1.4
+	var origin := XROrigin3D.new()
+	_controls.add_child(origin)
+	_controls._origin = origin
 	var head := XRCamera3D.new()
 	head.position = Vector3(0, 1.7, 2)
-	_controls.add_child(head)
+	origin.add_child(head)
 	_controls._camera = head
 	for hand: String in ["left_hand", "right_hand"]:
 		var tracker := XRControllerTracker.new()
@@ -63,6 +76,7 @@ func _initialize() -> void:
 		tracker.set_input("primary", 0.0)
 		tracker.set_input("secondary", 0.0)
 		tracker.set_input("tertiary", false)
+		tracker.set_input("view_mode", false)
 		var controller := XRController3D.new()
 		controller.tracker = hand
 		controller.pose = "aim"
@@ -154,6 +168,25 @@ func _report(status: String = "") -> void:
 		data["end"] = game.get_children().any(func(node: Node) -> bool: return node is EndScreen)
 		data["table_scale"] = game.scale.x
 		data["table_x"] = game.position.x
+		data["chasing"] = _controls._chasing
+		data["view_count"] = game.seats.filter(func(seat: Game.Seat) -> bool: return seat.view != null).size()
+		data["full_view"] = game.seats.any(func(seat: Game.Seat) -> bool: return seat.view != null and seat.view.camera.pane == -1)
+		var local_index := 0 if _role == "host" else 1
+		var local_seat := game.seats[local_index]
+		var remote_seat := game.seats[1 - local_index]
+		if game._fog:
+			data["fog_local_pad"] = game._fog.is_explored(local_seat.pad)
+			data["fog_remote_pad"] = game._fog.is_explored(remote_seat.pad)
+			if local_seat.vehicle:
+				data["fog_local_vehicle"] = game._fog.is_explored(Vector2(local_seat.vehicle.x, local_seat.vehicle.z))
+			if remote_seat.vehicle:
+				game._fog._cull_geometry()
+				var geometry := remote_seat.vehicle.find_children("*", "GeometryInstance3D", true, false)
+				data["fog_remote_geometry_hidden"] = not geometry.is_empty() and geometry.all(func(node: Node) -> bool:
+					return (node as GeometryInstance3D).layers == 0)
+			if local_seat.view:
+				data["fog_remote_marker"] = local_seat.view.minimap.markers.any(func(m: Dictionary) -> bool:
+					return m.get("team") == remote_seat.team and m.get("type") in ["bunker", "vehicle", "heli"])
 	_write(_role + ".json", data)
 
 
@@ -179,7 +212,13 @@ func _take_phase(value: String) -> void:
 	_trackers[1].set_input("primary", 0.0)
 	var game := _game()
 	if game != null:
-		if value.begins_with("select"):
+		if value in [_role + "_chase", _role + "_table"]:
+			_trackers[1].set_input("view_mode", true)
+			_controls._read_view_toggle()
+			_trackers[1].set_input("view_mode", false)
+			_controls._read_view_toggle()
+			_controls._update_view(1.0 / 60.0)
+		elif value.begins_with("select"):
 			var kind := 0 if value == "select_jeep" else 2
 			if _role == "guest":
 				game.rpc_id(1, "net_pool", "pick", kind)
@@ -238,6 +277,13 @@ func _host() -> void:
 		_phase("done")
 		return
 	_check(true, "separate Quest-compatible Main processes authenticate and exchange a generated map")
+	_check(_game()._fog != null and _game()._fog.private_online, "host has private multiplayer exploration")
+	_check(_game()._fog.is_explored(_game().seats[0].pad) and not _game()._fog.is_explored(_game().seats[1].pad),
+		"host starts with only its own pad revealed")
+	_check(await _wait(func() -> bool:
+		var report := _read("guest.json")
+		return report.get("fog_local_pad", false) and not report.get("fog_remote_pad", true), 180),
+		"guest independently starts with only its own pad revealed")
 	_quiet()
 	await _wait(func() -> bool: return _game().seats.all(func(seat: Game.Seat) -> bool: return seat.pool_light >= MotorPool.LIT))
 	_phase("select_tank")
@@ -246,6 +292,55 @@ func _host() -> void:
 		_phase("done")
 		return
 	_check(_game().seats[0].sel == 2 and _game().seats[1].sel == 2, "host pick and guest reliable net_pool select and launch tanks")
+	_game()._update_views()
+	_game()._fog._cull_geometry()
+	_check(not _game()._fog.is_explored(Vector2(_game().seats[1].vehicle.x, _game().seats[1].vehicle.z)),
+		"the remote tank does not reveal the host's map")
+	var enemy_geometry := _game().seats[1].vehicle.find_children("*", "GeometryInstance3D", true, false)
+	_check(not enemy_geometry.is_empty() and enemy_geometry.all(func(node: Node) -> bool:
+		return (node as GeometryInstance3D).layers == 0), "the host cannot see the unexplored opponent vehicle")
+	_check(await _wait(func() -> bool: return _read("guest.json").get("fog_remote_geometry_hidden", false), 180),
+		"the guest cannot see the unexplored opponent vehicle")
+	_check(not _game().seats[0].view.minimap.markers.any(func(m: Dictionary) -> bool:
+		return m.get("team") == 1 and m.get("type") in ["bunker", "vehicle", "heli"]),
+		"the host's minimap omits unexplored opponent markers")
+	_check(await _wait(func() -> bool: return not _read("guest.json").get("fog_remote_marker", true), 180),
+		"the guest's minimap omits unexplored opponent markers")
+	var local_views := _game().seats.filter(func(seat: Game.Seat) -> bool: return seat.view != null)
+	_check(local_views.size() == 1 and local_views[0].view.camera.pane == -1, "host has one full view, not split screen")
+	_check(await _wait(func() -> bool:
+		var report := _read("guest.json")
+		return report.get("view_count", 0) == 1 and report.get("full_view", false), 180),
+		"guest has one full view, not split screen")
+	var fog := _game()._fog
+	_phase("host_chase")
+	_check(_controls._chasing and _game()._fog == fog and fog.is_explored(_game().seats[0].pad),
+		"host stick click enters chase without resetting exploration")
+	fog._cull_geometry()
+	_check(enemy_geometry.all(func(node: Node) -> bool: return (node as GeometryInstance3D).layers == 0),
+		"host chase still conceals unexplored opponent geometry")
+	_check(await _wait(func() -> bool:
+		var report := _read("guest.json")
+		return report.get("phase") == "host_chase" and not report.get("chasing", true) and report.get("fog_local_pad", false), 180),
+		"host chase does not change the guest's tabletop or exploration")
+	_phase("guest_chase")
+	_check(await _wait(func() -> bool:
+		var report := _read("guest.json")
+		return report.get("phase") == "guest_chase" and report.get("chasing", false) and report.get("fog_local_pad", false) \
+			and report.get("fog_remote_geometry_hidden", false) and not report.get("fog_remote_marker", true), 180),
+		"guest chase retains exploration and conceals the opponent")
+	_phase("host_table")
+	_check(not _controls._chasing and _game()._fog == fog and fog.is_explored(_game().seats[0].pad),
+		"host returns to tabletop with exploration intact")
+	_check(await _wait(func() -> bool:
+		var report := _read("guest.json")
+		return report.get("phase") == "host_table" and report.get("chasing", false), 180),
+		"host returning to tabletop leaves the guest in chase")
+	_phase("guest_table")
+	_check(await _wait(func() -> bool:
+		var report := _read("guest.json")
+		return report.get("phase") == "guest_table" and not report.get("chasing", true) and report.get("fog_local_pad", false), 180),
+		"guest returns independently to tabletop with exploration intact")
 	var starts := _game().seats.map(func(seat: Game.Seat) -> Vector2: return Vector2(seat.vehicle.x, seat.vehicle.z))
 	_phase("move")
 	await _delay(240)
@@ -254,6 +349,10 @@ func _host() -> void:
 	for index in 2:
 		var vehicle := _game().seats[index].vehicle
 		_check(Vector2(vehicle.x, vehicle.z).distance_to(starts[index]) > 5.0, "Quest controller moves player %d on the authoritative server" % index)
+	_check(_game()._fog.is_explored(Vector2(_game().seats[0].vehicle.x, _game().seats[0].vehicle.z)),
+		"host's own moving vehicle reveals its local map")
+	_check(await _wait(func() -> bool: return _read("guest.json").get("fog_local_vehicle", false), 180),
+		"guest's own moving vehicle reveals its local map")
 	_check(await _wait(_converged, 180), "both clients converge in simulation coordinates despite independent rotated/scaled tables")
 	var guest_report := _read("guest.json")
 	_check(not is_equal_approx(float(guest_report.get("table_scale", 0)), _game().scale.x), "each player retains independent table scale")

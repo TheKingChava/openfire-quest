@@ -145,7 +145,9 @@ Internet play uses the existing public rendezvous/STUN/TURN service; separate-ne
 connection handshake exclude desktop builds and mismatched Quest protocols. This is build compatibility gating, not
 cryptographic proof of the hardware. Both players must import their own matching PC maps: shipped game data is never
 sent to the other headset. Generated/custom maps retain their existing transfer path. Table placement, view mode and
-graphics are local to each player. Two-headset gameplay still needs hardware testing.
+graphics are local to each player. Each online player's own base and vehicles reveal only their local map; unexplored
+enemy objects, map markers and positional sounds are concealed. This is presentation, not a network security boundary.
+Two-headset gameplay still needs hardware testing.
 
 **First launch:** sideload the APK using your usual Quest sideloading tool, copy your own PC game ZIP to the headset's
 **Download** folder over USB, then start Open Fire and choose **Select ZIP**. The Android system picker grants access to
