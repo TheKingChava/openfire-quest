@@ -1352,6 +1352,11 @@ func _choose_map(mode: int) -> void:
 		info.add_child(MenuParts.caption("Computer skill"))
 		info.add_child(MenuParts.chips(AI_LEVELS, clampi(int(Progress.setting("ai_difficulty", 1)), 0, 2),
 			func(i: int) -> void: Progress.set_setting("ai_difficulty", i), 16, "quest-ai"))
+		info.add_child(_gap(10))
+		info.add_child(MenuParts.caption("Ceasefire (minutes)"))
+		info.add_child(MenuParts.chips(["Off", "1", "3", "5", "10"],
+			maxi(0, CEASEFIRE_MIN.find(int(Progress.setting("ceasefire_min", 0)))),
+			func(i: int) -> void: Progress.set_setting("ceasefire_min", CEASEFIRE_MIN[i]), 16, "quest-ceasefire"))
 
 	var bar := _plate_bar()
 	if _quest_tabletop == null:

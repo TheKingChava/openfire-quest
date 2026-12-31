@@ -8,8 +8,11 @@ func _initialize() -> void:
 	GamePaths.data_override = OS.get_environment("OPENFIRE_TEST_MEDIA")
 	if preload("res://tests/needs_original.gd").skip(self):
 		return
+	root.size = Vector2i(1280, 720)
 	var saved_skill: Variant = Progress.setting("ai_difficulty", 1)
 	var saved_graphics: Variant = Progress.setting(OriginalArt.SETTING, OriginalArt.OPEN_FIRE)
+	var saved_ceasefire: Variant = Progress.setting("ceasefire_min", 0)
+	Progress._data["settings"].erase("ceasefire_min")
 	main = load("res://scripts/main.gd").new()
 	controls = QuestTabletop.new()
 	controls.process_mode = Node.PROCESS_MODE_DISABLED
@@ -24,9 +27,19 @@ func _initialize() -> void:
 	main.call("_choose_map", Game.Mode.SOLO)
 	await process_frame
 	await process_frame
+	_check(_ceasefire_chip(0) == null, "training has no computer ceasefire choices")
+	main.call("_choose_map", Game.Mode.HOST)
+	await process_frame
+	await process_frame
+	_check(_ceasefire_chip(0) == null, "online map selection has no computer ceasefire choices")
+	main.call("_choose_map", Game.Mode.SOLO)
+	await process_frame
+	await process_frame
 	_check(_plate("VS COMPUTER") != null and _plate("ONLINE") != null, "training retains online and offers the computer")
 	await _click(_plate("VS COMPUTER"))
 	_check(_plate("TRAINING") != null and _plate("ONLINE") != null, "computer screen retains training and online")
+	_check(_ceasefire_chip(0) != null and _ceasefire_chip(0).button_pressed,
+		"ceasefire defaults to Off when no setting was saved")
 	var selected: Dictionary = main.get("_selected")
 	_check(selected.get("playerMode") == "2player",
 		"computer screen selects a two-player map")
@@ -35,18 +48,43 @@ func _initialize() -> void:
 		_check(chip != null and chip.is_visible_in_tree() and not chip.disabled, "computer skill %d is accessible" % i)
 		await _click(chip)
 		_check(int(Progress.setting("ai_difficulty", -1)) == i, "computer skill %d is saved by the Quest pointer" % i)
+	var minutes := [0, 1, 3, 5, 10]
+	for i in minutes.size():
+		var chip := _ceasefire_chip(i)
+		_check(chip != null and chip.is_visible_in_tree() and not chip.disabled,
+			"ceasefire option %d is accessible" % minutes[i])
+		if chip:
+			var bounds := Rect2(Vector2.ZERO, Vector2(1280, 720))
+			var info := chip.get_parent().get_parent() as Control
+			var panel := info.get_parent().get_parent().get_parent() as Control
+			_check(bounds.encloses(chip.get_global_rect()) and info.get_global_rect().encloses(chip.get_global_rect())
+				and panel.get_global_rect().encloses(chip.get_global_rect())
+				and chip.get_global_rect().position.y >= _chip(2).get_global_rect().end.y,
+				"ceasefire option %d fits below skill in the 1280x720 map panel" % minutes[i])
+		await _click(chip)
+		_check(int(Progress.setting("ceasefire_min", -1)) == minutes[i],
+			"Quest pointer saves ceasefire %d minutes" % minutes[i])
+	Progress._loaded = false
+	Progress._data = {}
+	_check(int(Progress.setting("ceasefire_min", -1)) == 10, "ceasefire choice survives a settings reload")
 	await _click(_plate("TRAINING"))
 	_check(_plate("VS COMPUTER") != null, "training returns to solo selection")
 	await _click(_plate("VS COMPUTER"))
 	_check(_chip(2).button_pressed, "computer skill persists after leaving the screen")
+	_check(_ceasefire_chip(4).button_pressed, "ceasefire choice persists after leaving the screen")
 
 	for original in [false, true]:
+		await _click(_ceasefire_chip(0 if original else 1))
 		Progress.set_setting(OriginalArt.SETTING, OriginalArt.ORIGINAL if original else OriginalArt.OPEN_FIRE)
 		await _click(_plate("START"))
 		var game := main.get("_game") as Game
 		_check(game != null and game.mode == Game.Mode.VS_CPU, "Quest starts a computer match")
 		if game == null:
 			break
+		var expected_seconds := 0.0 if original else 60.0
+		_check(game.ceasefire_sec == expected_seconds and
+			(game.ceasefire_left == 0.0 if expected_seconds == 0.0 else game.ceasefire_left > expected_seconds - 2.0 and game.ceasefire_left <= expected_seconds),
+			"selected ceasefire starts the match with %.0f seconds" % expected_seconds)
 		_check(OriginalArt.in_use() == original, "selected graphics mode is active for this computer match")
 		_check(game.ai_difficulty == 2 and game.seats.size() == 2 and game.seats[0].local
 			and not game.seats[1].local and game.seats[1].ai != null and game.seats[1].view == null,
@@ -78,6 +116,8 @@ func _initialize() -> void:
 			_check(hidden, "unexplored computer vehicle is concealed in %s graphics" % ("Original" if original else "Open Fire"))
 		game.set_physics_process(false)
 		game.deploy(game.seats[0], "tank")
+		_check(game.seats[1].ai._enemy() == game.seats[0].vehicle,
+			"computer can locate the player without its own exploration fog")
 		controls._origin = XROrigin3D.new()
 		controls.add_child(controls._origin)
 		controls._camera = XRCamera3D.new()
@@ -101,6 +141,21 @@ func _initialize() -> void:
 		await process_frame
 		await process_frame
 
+	for i in [2, 3, 4]:
+		await _click(_ceasefire_chip(i))
+		await _click(_plate("START"))
+		var game := main.get("_game") as Game
+		var seconds: float = minutes[i] * 60.0
+		_check(game != null and game.ceasefire_sec == seconds and game.ceasefire_left > seconds - 2.0
+			and game.ceasefire_left <= seconds, "%d-minute choice starts a %.0f-second match" % [minutes[i], seconds])
+		if game:
+			game.queue_free()
+		await process_frame
+		main.set("_game", null)
+		main.call("_choose_map", Game.Mode.VS_CPU)
+		await process_frame
+		await process_frame
+
 	var maps: Array = main.get("_maps")
 	main.set("_maps", maps.filter(func(m: Dictionary) -> bool: return m["playerMode"] != "2player"))
 	main.set("_level", 1)
@@ -111,6 +166,7 @@ func _initialize() -> void:
 		"no two-player campaign entries falls back to a two-player random map")
 	Progress.set_setting("ai_difficulty", saved_skill)
 	Progress.set_setting(OriginalArt.SETTING, saved_graphics)
+	Progress.set_setting("ceasefire_min", saved_ceasefire)
 	main.queue_free()
 	await process_frame
 	_finish()
@@ -122,6 +178,10 @@ func _plate(text: String) -> SteelPlate:
 
 func _chip(index: int) -> Chip:
 	return _find(main, func(n: Node) -> bool: return n is Chip and n.get_meta("focus_key", "") == "quest-ai:%d" % index) as Chip
+
+
+func _ceasefire_chip(index: int) -> Chip:
+	return _find(main, func(n: Node) -> bool: return n is Chip and n.get_meta("focus_key", "") == "quest-ceasefire:%d" % index) as Chip
 
 
 func _find(node: Node, matches: Callable) -> Node:

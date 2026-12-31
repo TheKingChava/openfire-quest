@@ -154,6 +154,7 @@ var ai_difficulty := 1
 ## flag to a better place, scout. 0 = none.
 var ceasefire_sec := 0.0
 var ceasefire_left := 0.0
+var _quest_ceasefire: Label3D
 ## Host: the client is connected and has its scene built.
 var net_ready := false
 ## Online, the host's follow camera pick, for both players (`FollowCamera.match_style`): the guest gets it with the
@@ -308,6 +309,7 @@ func start(entry: Dictionary, p_mode: int = Mode.SOLO) -> bool:
 		flags.append(flag)
 
 	_build_views()
+	_build_quest_ceasefire()
 	if quest_controls and mode in [Mode.SOLO, Mode.VS_CPU, Mode.HOST, Mode.CLIENT] and TABLETOP_FOG:
 		_add_fog()
 	set_daylight(Daylight.wanted())
@@ -1253,6 +1255,34 @@ func in_ceasefire() -> bool:
 	return ceasefire_left > 0.0
 
 
+func _build_quest_ceasefire() -> void:
+	if not quest_controls or not is_instance_valid(quest_controls._camera):
+		return
+	_quest_ceasefire = Label3D.new()
+	_quest_ceasefire.name = "CeasefireNotice"
+	_quest_ceasefire.position = Vector3(0, 0.3, -1.2)
+	_quest_ceasefire.font_size = 32
+	_quest_ceasefire.pixel_size = 0.0015
+	_quest_ceasefire.modulate = Color(1.0, 0.85, 0.25)
+	_quest_ceasefire.outline_size = 8
+	_quest_ceasefire.no_depth_test = true
+	quest_controls._camera.add_child(_quest_ceasefire)
+	var notice := _quest_ceasefire
+	tree_exiting.connect(func() -> void:
+		if is_instance_valid(notice):
+			notice.queue_free())
+	_update_quest_ceasefire()
+
+
+func _update_quest_ceasefire() -> void:
+	if not is_instance_valid(_quest_ceasefire):
+		return
+	_quest_ceasefire.visible = in_ceasefire()
+	if _quest_ceasefire.visible:
+		var seconds := ceili(ceasefire_left)
+		_quest_ceasefire.text = "CEASEFIRE  %d:%02d\nENEMIES CANNOT BE DAMAGED" % [seconds / 60, seconds % 60]
+
+
 func _tick_ceasefire(dt: float) -> void:
 	var was := in_ceasefire()
 	if was and result < 0:
@@ -1732,6 +1762,7 @@ func _update_hatch(seat: Seat) -> void:
 
 
 func _update_views() -> void:
+	_update_quest_ceasefire()
 	_tick_trails(get_physics_process_delta_time())
 	_update_gates()
 	for seat in seats:

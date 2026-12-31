@@ -110,7 +110,9 @@ Controller models: [WebXR Input Profiles](../assets/quest_controls_license.txt),
    graphics. The player's chosen team colour applies to their units.
 
 To play against the computer, choose **Vs computer** on the mission screen, select its skill and a two-player map,
-then choose **Start**. Choose **Training** to return to solo maps. Each side reveals its own map as it explores.
+then choose **Start**. Choose **Training** to return to solo maps. Your units reveal the map as you explore.
+Choose a ceasefire of **Off**, **1**, **3**, **5**, or **10 minutes**; a headset countdown shows when you can damage
+the enemy.
 
 ## Internet multiplayer
 

@@ -748,9 +748,8 @@ static func pit() -> Mesh:
 		var box := BoxMesh.new()
 		box.size = Vector3(MapWorld.TILE, MapWorld.TILE, MapWorld.TILE)
 		box.flip_faces = true  # seen from inside, through the hole in the ground
-		var black := StandardMaterial3D.new()
-		black.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		black.albedo_color = Color.BLACK
+		var black := ShaderMaterial.new()
+		black.shader = preload("res://shaders/original_pit.gdshader")
 		box.material = black
 		_cache["pit"] = box
 	return _cache["pit"]

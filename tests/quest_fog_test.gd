@@ -12,6 +12,7 @@ func _initialize() -> void:
 	var game := Game.new()
 	game.process_mode = Node.PROCESS_MODE_DISABLED
 	root.add_child(game)
+	game.world = world
 	game.position = Vector3(3, 1, -2)
 	game.scale = Vector3.ONE * 0.02
 	game.terrain.batched = true
@@ -93,6 +94,7 @@ func _initialize() -> void:
 	jeep.free()
 	game.flags.clear()
 	fog.private_online = false
+	_check_flags(game, fog, false)
 	if OS.get_environment("OPENFIRE_TEST_MEDIA") != "":
 		GamePaths.data_override = OS.get_environment("OPENFIRE_TEST_MEDIA")
 		_check(OriginalArt.use(true), "private Original graphics load")
@@ -102,6 +104,7 @@ func _initialize() -> void:
 		fog.private_online = false
 		fog._cull_geometry()
 		_check(newcomer.layers == 1, "switching to Original restores sprite visibility handling")
+		_check_flags(game, fog, true)
 		var troops := Troops.new()
 		var soldier := troops._make_soldier(0)
 		_check(soldier is MeshInstance3D and soldier.get_instance_shader_parameter("face_viewer") == true,
@@ -118,3 +121,58 @@ func _initialize() -> void:
 		node.free()
 	game.free()
 	_finish()
+
+
+func _check_flags(game: Game, fog: FogOfWar, original: bool) -> void:
+	var label := "Original" if original else "Open Fire"
+	var unexplored := Vector2(180, 160)
+	var explored := Vector2(120, 120)
+	for team in 2:
+		var node := game._make_flag(team)
+		game.add_child(node)
+		game.flags.append({"node": node, "state": "hidden", "pos": unexplored, "carrier": -1, "frame": 0.0})
+	game._place_flag_nodes()
+	_check(not (game.flags[0]["node"] as Node3D).visible, "%s flag inside its house is invisible" % label)
+	game.flags[0]["pos"] = explored
+	game._place_flag_nodes()
+	_check(not (game.flags[0]["node"] as Node3D).visible, "%s flag remains hidden inside an explored house" % label)
+	game.flags[0]["pos"] = unexplored
+	game.flags[0]["state"] = "ground"
+	game._place_flag_nodes()
+	_check(not (game.flags[0]["node"] as Node3D).visible, "%s ground flag in unexplored area is invisible" % label)
+	game.flags[0]["pos"] = explored
+	game._place_flag_nodes()
+	_check((game.flags[0]["node"] as Node3D).visible, "%s ground flag appears after exploration" % label)
+	var seat := Game.Seat.new()
+	var jeep := Vehicle.new()
+	jeep.x = unexplored.x
+	jeep.z = unexplored.y
+	jeep.position = MapWorld.to_3d(jeep.x, jeep.z)
+	seat.vehicle = jeep
+	game.seats.append(seat)
+	game.flags[0]["state"] = "carried"
+	game.flags[0]["carrier"] = 0
+	game._place_flag_nodes()
+	fog._cull_geometry()
+	var flag_node := game.flags[0]["node"] as Node3D
+	if original:
+		_check(not flag_node.visible, "Original carried flag is hidden with an unexplored jeep")
+	else:
+		var pieces := flag_node.find_children("*", "GeometryInstance3D", true, false)
+		_check(not pieces.is_empty() and pieces.all(func(piece: Node) -> bool: return (piece as GeometryInstance3D).layers == 0),
+			"Open Fire carried flag geometry is hidden with an unexplored jeep")
+	jeep.x = explored.x
+	jeep.z = explored.y
+	jeep.position = MapWorld.to_3d(jeep.x, jeep.z)
+	game._place_flag_nodes()
+	fog._cull_geometry()
+	_check(flag_node.visible, "%s carried flag appears in explored ground" % label)
+	if not original:
+		var pieces := flag_node.find_children("*", "GeometryInstance3D", true, false)
+		_check(pieces.any(func(piece: Node) -> bool: return (piece as GeometryInstance3D).layers != 0),
+			"Open Fire carried flag geometry returns after exploration")
+	for flag in game.flags:
+		(flag["node"] as Node3D).free()
+	game.flags.clear()
+	game.seats.clear()
+	jeep.free()
