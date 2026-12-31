@@ -1,0 +1,175 @@
+## Conceals unexplored ground and objects without drawing any cloud geometry.
+class_name FogOfWar
+extends Node3D
+
+const MASK_SCALE := 4
+const FEATHER := 1.0
+const HOME_RADIUS := 8
+const SIGHT_RADIUS := 8
+const HELI_SIGHT_RADIUS := 11
+
+## The match's fog while one is up (null otherwise).
+static var current: FogOfWar
+
+var explored := PackedByteArray()
+## Bumped on every reveal, so maps know to redraw.
+var version := 0
+## One pixel per tile, opaque where unexplored.
+var texture: ImageTexture
+var mask_texture: ImageTexture
+
+var _image: Image
+var _mask_image: Image
+var _cells := Rect2i()
+var _dirty := false
+var _last := {}
+var _geometry := {}
+var _hidden := {}
+
+
+## `area` is the part of the map (in tiles) that gets covered.
+func setup(area: Rect2i) -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	_cells = area
+	explored.resize(MapWorld.COLS * MapWorld.ROWS)
+	explored.fill(0)
+	_image = Image.create(MapWorld.COLS, MapWorld.ROWS, false, Image.FORMAT_RGBA8)
+	_image.fill(Color(0.62, 0.66, 0.7))
+	texture = ImageTexture.create_from_image(_image)
+	_mask_image = Image.create(MapWorld.COLS * MASK_SCALE, MapWorld.ROWS * MASK_SCALE, false, Image.FORMAT_RGBA8)
+	_mask_image.fill(Color(1, 1, 1, 1))
+	mask_texture = ImageTexture.create_from_image(_mask_image)
+	RenderingServer.global_shader_parameter_set("exploration_mask", mask_texture)
+	RenderingServer.global_shader_parameter_set("exploration_enabled", true)
+	current = self
+	if is_inside_tree() and get_parent() is Game:
+		_track_tree(get_parent())
+		get_tree().node_added.connect(_track_node)
+		get_tree().node_removed.connect(_untrack_node)
+		RenderingServer.frame_pre_draw.connect(_cull_geometry)
+
+
+func _track_tree(node: Node) -> void:
+	_track_node(node)
+	for child in node.get_children():
+		_track_tree(child)
+
+
+func _track_node(node: Node) -> void:
+	if node is GeometryInstance3D and get_parent().is_ancestor_of(node):
+		var ancestor := node.get_parent()
+		while ancestor != get_parent():
+			if ancestor is Viewport or ancestor is CanvasLayer:
+				return
+			ancestor = ancestor.get_parent()
+		_geometry[node] = true
+
+
+func _untrack_node(node: Node) -> void:
+	if _hidden.has(node):
+		(node as GeometryInstance3D).layers = _hidden[node]
+		_hidden.erase(node)
+	_geometry.erase(node)
+
+
+func _cull_geometry() -> void:
+	if OriginalArt.in_use():
+		_restore_geometry()
+		return
+	var game := get_parent() as Game
+	var terrain := game.terrain
+	var skip := {}
+	for item in terrain._props.values():
+		skip[item] = true
+	for item in terrain._batches.values():
+		skip[item] = true
+	var inverse := game.global_transform.affine_inverse()
+	for item: GeometryInstance3D in _geometry.keys():
+		if skip.has(item):
+			_hidden.erase(item)
+			_geometry.erase(item)
+			continue
+		if item.get_parent() == terrain and \
+				(item.name.begins_with("Chunk_") or item.name in ["Water", "SeaFloor", "Kerbs"]):
+			continue
+		var bounds := (inverse * item.global_transform) * item.get_aabb()
+		var hidden := false
+		var col_start := floori((bounds.position.x + MapWorld.HALF) / MapWorld.TILE)
+		var col_end := floori((bounds.end.x + MapWorld.HALF) / MapWorld.TILE)
+		var row_start := floori((bounds.position.z + MapWorld.HALF) / MapWorld.TILE)
+		var row_end := floori((bounds.end.z + MapWorld.HALF) / MapWorld.TILE)
+		for row in range(maxi(0, row_start), mini(MapWorld.ROWS - 1, row_end) + 1):
+			for col in range(maxi(0, col_start), mini(MapWorld.COLS - 1, col_end) + 1):
+				if explored[row * MapWorld.COLS + col] == 0:
+					hidden = true
+					break
+			if hidden:
+				break
+		if hidden and not _hidden.has(item):
+			_hidden[item] = item.layers
+			item.layers = 0
+		elif not hidden and _hidden.has(item):
+			item.layers = _hidden[item]
+			_hidden.erase(item)
+
+
+func _restore_geometry() -> void:
+	for item: GeometryInstance3D in _hidden:
+		if is_instance_valid(item):
+			item.layers = _hidden[item]
+	_hidden.clear()
+
+
+## Clears the fog within `radius` tiles of a game position.
+func reveal(at: Vector2, radius: int) -> void:
+	var centre := Vector2i(floori((at.x + MapWorld.HALF) / MapWorld.TILE), floori((MapWorld.HALF - at.y) / MapWorld.TILE))
+	if _last.get(radius) == centre:
+		return
+	_last[radius] = centre
+	for row in range(maxi(0, centre.y - radius), mini(MapWorld.ROWS, centre.y + radius + 1)):
+		for col in range(maxi(0, centre.x - radius), mini(MapWorld.COLS, centre.x + radius + 1)):
+			var i := row * MapWorld.COLS + col
+			if explored[i] == 1 or Vector2(col - centre.x, row - centre.y).length() > radius + 0.5:
+				continue
+			explored[i] = 1
+			_image.set_pixel(col, row, Color(0, 0, 0, 0))
+			_dirty = true
+	var tile_at := Vector2((at.x + MapWorld.HALF) / MapWorld.TILE, (MapWorld.HALF - at.y) / MapWorld.TILE)
+	var reach := radius + FEATHER
+	for row in range(maxi(0, floori((tile_at.y - reach) * MASK_SCALE)), mini(_mask_image.get_height(), ceili((tile_at.y + reach) * MASK_SCALE))):
+		for col in range(maxi(0, floori((tile_at.x - reach) * MASK_SCALE)), mini(_mask_image.get_width(), ceili((tile_at.x + reach) * MASK_SCALE))):
+			var previous := _mask_image.get_pixel(col, row).a
+			if previous == 0.0:
+				continue
+			var distance := Vector2((col + 0.5) / MASK_SCALE, (row + 0.5) / MASK_SCALE).distance_to(tile_at)
+			var opacity := smoothstep(radius - FEATHER, radius + FEATHER, distance)
+			if opacity < previous:
+				_mask_image.set_pixel(col, row, Color(1, 1, 1, opacity))
+				_dirty = true
+	if _dirty:
+		_dirty = false
+		version += 1
+		texture.update(_image)
+		mask_texture.update(_mask_image)
+
+
+func is_explored(at: Vector2) -> bool:
+	var col := floori((at.x + MapWorld.HALF) / MapWorld.TILE)
+	var row := floori((MapWorld.HALF - at.y) / MapWorld.TILE)
+	if col < 0 or row < 0 or col >= MapWorld.COLS or row >= MapWorld.ROWS:
+		return true
+	return explored[row * MapWorld.COLS + col] == 1
+
+
+func _exit_tree() -> void:
+	_restore_geometry()
+	if is_inside_tree():
+		if RenderingServer.frame_pre_draw.is_connected(_cull_geometry):
+			RenderingServer.frame_pre_draw.disconnect(_cull_geometry)
+		if get_tree().node_added.is_connected(_track_node):
+			get_tree().node_added.disconnect(_track_node)
+		if get_tree().node_removed.is_connected(_untrack_node):
+			get_tree().node_removed.disconnect(_untrack_node)
+	if current == self:
+		current = null
+		RenderingServer.global_shader_parameter_set("exploration_enabled", false)

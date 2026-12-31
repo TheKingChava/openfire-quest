@@ -40,80 +40,88 @@ func _ready() -> void:
 	_fx.name = "Fx"
 	add_child(_fx)
 	_fx.position = Vector3.ZERO
-	# Models and materials drawn as a match draws them.
+	stock(self, SPOT)
+
+
+## One of each model and material a fight draws, as a match draws them, round `spot`.
+static func stock(into: Node, spot: Vector3) -> void:
 	Vehicle.prepare_materials()
 	Projectiles.prepare_materials()
 	var tank := Models.vehicle("tank", 0)
-	_place(tank, Vector3(-3, 0, 0))
+	_place(into, tank, spot + Vector3(-3, 0, 0))
 	for mi in tank.find_children("*", "MeshInstance3D", true, false):
 		(mi as MeshInstance3D).material_override = Vehicle._flash_material()
 	var lifted := Models.vehicle("jeep", 1)
-	_place(lifted, Vector3(3, 0, 0))
+	_place(into, lifted, spot + Vector3(3, 0, 0))
 	for mi in lifted.find_children("*", "MeshInstance3D", true, false):
 		(mi as MeshInstance3D).material_override = Vehicle._lift_clip_kept
 	var wreck := MeshInstance3D.new()
 	wreck.mesh = Models.vehicle_wreck("tank", 0)
 	wreck.material_override = Vehicle._wreck_material()
-	_place(wreck, Vector3(0, 0, 3))
+	_place(into, wreck, spot + Vector3(0, 0, 3))
 	var x := -5.0
 	for weapon in Projectiles.DEFS:
 		var round := MeshInstance3D.new()
 		round.mesh = Projectiles.projectile_mesh(weapon, 0)
-		_place(round, Vector3(x, 1.0, -3))
+		_place(into, round, spot + Vector3(x, 1.0, -3))
 		var shadow := MeshInstance3D.new()
 		shadow.mesh = Projectiles._shadow_mesh(weapon)
-		_place(shadow, Vector3(x, 0.02, -3))
+		_place(into, shadow, spot + Vector3(x, 0.02, -3))
 		x += 1.0
 	var mine := MeshInstance3D.new()
 	mine.mesh = Projectiles.mine_mesh()
-	_place(mine, Vector3(0, 0, -5))
+	_place(into, mine, spot + Vector3(0, 0, -5))
 	var marks := TrackMarks.new()
-	add_child(marks)
-	marks.stamp(SPOT.x, -SPOT.z, 0.0, 0.6, 0.3, 1.0)
+	into.add_child(marks)
+	marks.stamp(spot.x, -spot.z, 0.0, 0.6, 0.3, 1.0)
 	if OriginalArt.prepare():
 		original_done = true
-		_place(OriginalVehicle.build("tank", 0), Vector3(-6, 0, 0))  # its shadow too
+		_place(into, OriginalVehicle.build("tank", 0), spot + Vector3(-6, 0, 0))  # its shadow too
 		var light := MeshInstance3D.new()
 		light.mesh = OriginalArt.pad_light()
-		_place(light, Vector3(6, 0, 0))
+		_place(into, light, spot + Vector3(6, 0, 0))
 		var ground := MeshInstance3D.new()
 		var plane := PlaneMesh.new()
 		plane.material = OriginalGround.material()
 		ground.mesh = plane
-		_place(ground, Vector3(6, 0, 3))
+		_place(into, ground, spot + Vector3(6, 0, 3))
 		var fire := OriginalFx.records()["deathTank"] as Dictionary
 		var late := MeshInstance3D.new()  # a fireball that fades
 		late.mesh = OriginalFx.picture("deathTank", 0, int(1.0 + float(fire["rate"]) * (int(fire["ticks"]) - 2)))
-		_place(late, Vector3(6, 0, -3))
+		_place(into, late, spot + Vector3(6, 0, -3))
 		var flash := MeshInstance3D.new()
 		flash.mesh = OriginalArt.flash_mesh(OriginalFx.FLASH_CEL, 32)
-		_place(flash, Vector3(-6, 0, -3))
+		_place(into, flash, spot + Vector3(-6, 0, -3))
 
 
-func _place(node: Node3D, offset: Vector3) -> void:
-	add_child(node)
-	node.position = SPOT + offset
+## Every effect once, spread round `spot` (game helpers take Godot positions).
+static func burst(fx: Fx, spot: Vector3) -> void:
+	fx.explosion(spot + Vector3(-4, 0.5, 2))
+	fx.big_explosion(spot + Vector3(4, 0.5, 2))
+	fx.mine_blast(spot + Vector3(0, 0.2, 4))
+	fx.muzzle_flash(spot + Vector3(-2, 1, -1))
+	fx.backblast(spot + Vector3(2, 1, -1), Vector3(0, 0, 1))
+	fx.puff(spot + Vector3(0, 1, 0), 1.0, Color(0.8, 0.75, 0.7, 0.7), 1.5)
+	fx.splash(spot + Vector3(-5, 0, -4))
+	fx.ripple(spot + Vector3(5, 0, -4), 1.0, 1.0)
+	fx.scorch(spot + Vector3(-1, 0, 1), 1.5)
+	fx.casing(spot + Vector3(1, 1, 1), Vector3.RIGHT)
+	fx.dust(spot + Vector3(0, 0, -2))
+	fx.blood(spot + Vector3(2, 0, 3))
+	for shape in ["BNO_BLDG_N", "BNO_PALM_1S", "BNO_AMMO", "BNO_FUEL_N"]:
+		fx.building_destruction(spot + Vector3(randf_range(-4, 4), 0, randf_range(-3, 3)), shape)
+	fx.bridge_planks(spot + Vector3(0, 0.5, 5), false)
+
+
+static func _place(into: Node, node: Node3D, at: Vector3) -> void:
+	into.add_child(node)
+	node.position = at
 
 
 func _process(dt: float) -> void:
 	if not _started:
 		_started = true
-		# Every effect once, spread round the spot (game helpers take Godot positions).
-		_fx.explosion(SPOT + Vector3(-4, 0.5, 2))
-		_fx.big_explosion(SPOT + Vector3(4, 0.5, 2))
-		_fx.mine_blast(SPOT + Vector3(0, 0.2, 4))
-		_fx.muzzle_flash(SPOT + Vector3(-2, 1, -1))
-		_fx.backblast(SPOT + Vector3(2, 1, -1), Vector3(0, 0, 1))
-		_fx.puff(SPOT + Vector3(0, 1, 0), 1.0, Color(0.8, 0.75, 0.7, 0.7), 1.5)
-		_fx.splash(SPOT + Vector3(-5, 0, -4))
-		_fx.ripple(SPOT + Vector3(5, 0, -4), 1.0, 1.0)
-		_fx.scorch(SPOT + Vector3(-1, 0, 1), 1.5)
-		_fx.casing(SPOT + Vector3(1, 1, 1), Vector3.RIGHT)
-		_fx.dust(SPOT + Vector3(0, 0, -2))
-		_fx.blood(SPOT + Vector3(2, 0, 3))
-		for shape in ["BNO_BLDG_N", "BNO_PALM_1S", "BNO_AMMO", "BNO_FUEL_N"]:
-			_fx.building_destruction(SPOT + Vector3(randf_range(-4, 4), 0, randf_range(-3, 3)), shape)
-		_fx.bridge_planks(SPOT + Vector3(0, 0.5, 5), false)
+		burst(_fx, SPOT)
 	_fx.tick_debris()
 	_time += dt
 	if _time > SECONDS:

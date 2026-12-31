@@ -20,7 +20,7 @@ var minimap: Minimap
 var _name_tag: Label
 
 
-func setup(p_slot: int, p_team: int, world: MapWorld, stats: Dictionary, map_name: String, bindings: Dictionary, solo: bool) -> void:
+func setup(p_slot: int, p_team: int, world: MapWorld, stats: Dictionary, map_name: String, bindings: Dictionary, solo: bool, tabletop: bool = false) -> void:
 	slot = p_slot
 	team = p_team
 	theme = UiTheme.theme()
@@ -35,6 +35,7 @@ func setup(p_slot: int, p_team: int, world: MapWorld, stats: Dictionary, map_nam
 	add_child(column)
 	var view := SharpView.new(viewport)  # rendered at the window's real resolution, not the 1280×720 canvas
 	view.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	view.visible = not tabletop
 	column.add_child(view)
 	viewport.msaa_3d = Viewport.MSAA_2X
 	viewport.audio_listener_enable_3d = false
@@ -42,6 +43,10 @@ func setup(p_slot: int, p_team: int, world: MapWorld, stats: Dictionary, map_nam
 	viewport.add_to_group(Display.SCALED_GROUP)
 	viewport.add_child(camera)
 	camera.current = true
+	if tabletop:
+		var spacer := Control.new()
+		spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		column.add_child(spacer)
 
 	var stripe := ColorRect.new()
 	stripe.color = TeamPalette.ui(team)

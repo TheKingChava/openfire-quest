@@ -5,6 +5,10 @@ A low-poly capture-the-flag war game for one or two players.<br>
 A fan remake of <b>Return Fire</b> (Silent Software, 1996), made with Godot.
 </p>
 
+Open Fire Quest is an unofficial fan adaptation, not affiliated with or endorsed by the Return Fire rights holders
+or the authors of Open Fire. Its source includes tables derived from Return Fire; the original game's maps, art,
+sounds, music and films are not included.
+
 <p align="center"><a href="https://recomplauncher.com/game/openfire"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a></p>
 
 ![The title menu: a squad of brown vehicles parked on a generated island](docs/images/title.jpg)
@@ -54,13 +58,12 @@ Open Fire ships none of the original's files. It plays the maps, sounds, music a
 of Return Fire for PC (1996), and draws the battlefield with its art if you ask it to. That can be the CD, a copy of its
 files, or a disc image (`.iso`, or `.cue`/`.bin`, or a `.zip` of either).
 
-**No CD?** Return Fire isn't sold any more, but the Internet Archive keeps a
-[disc image of the European release](https://archive.org/details/ReturnFireEuropeEnFrDeEsIt). Download its `.zip`
-(304 MB) and pick it as it is; there is no need to unpack it.
-
 On the first start, the launcher asks for your copy: press **L** (LOCATE) and pick it, or drop it on the window. It
 copies what the game needs into its own data folder, about 120 MB in some 15 seconds, and never needs the copy again.
 Then press **P** to play.
+
+The importer reads the **PC** release. The 3DO release has a different disc format and its files cannot be used by
+this importer.
 
 Open Fire is a fan project. It is not affiliated with or endorsed by Silent Software or anyone holding rights to Return
 Fire.
@@ -90,6 +93,88 @@ and press F5 (for online play by code, run `tools/fetch-webrtc.sh` once first). 
 ```bash
 /Applications/Godot.app/Contents/MacOS/Godot --path .
 ```
+
+## Meta Quest 3 (experimental)
+
+For setup, controller diagrams and step-by-step play instructions, see the [Quest guide](docs/QUEST.md).
+
+The **Meta Quest** Android export preset plays Open Fire on a tabletop in mixed reality. With compatible PC game data,
+Original graphics are the default; Open Fire's 3D models remain selectable in Settings → Graphics. It opens on the title and mission screens, which
+you use like normal menus.
+
+| Touch controls | |
+| --- | --- |
+| Left stick | Tabletop: viewer-relative directional driving. Chase: up/down forward/reverse, left/right continuously steer |
+| Right stick | Turn the turret (helicopter: strafe) |
+| Right stick click | Switch between mixed-reality tabletop and third-person vehicle follow |
+| Right / left trigger | Primary / secondary weapon |
+| B or Y | Third action: ASV lays a mine on land; airborne helicopter switches shells/missiles. Release both triggers first |
+| X | Pause during play; choose CONFIGURE for match settings |
+| Menus | Point with a controller and pull the trigger, or use the stick; A or X goes back |
+
+Hold **either grip** and move that hand to move the tabletop in any direction. Hold **both grips** to also resize it
+(pull your hands apart or together) and rotate it (turn your hands around each other, like a steering wheel lying
+flat). Size lasts across matches while the app is running. At each round, once tracking settles, it spawns
+with the playable islands' centre at least 85 cm in front of your actual head, keeping their near edge ahead even when enlarged, and 65 cm below eye height;
+recentering uses your new tracked pose.
+
+Menus, vehicle choice, gauges and results appear on a large screen, floating in front of you at startup. In a match
+it spans the far edge of the full unrevealed map, facing inward, with its bottom meeting that edge. Moving, rotating or resizing
+the table carries the screen with it. Your head movement cannot change the dock; there is no independent menu resizing.
+Press **X** to pause, then choose **CONFIGURE** for graphics, sound and game settings.
+The sea around the islands is cropped to a narrow flat-coloured margin.
+
+In single-player, unexplored ground and objects in both graphics modes are hidden and exploring with a vehicle reveals them
+permanently, including on the radar. Some 3D objects stay hidden until their full footprint is explored. There are no visible clouds or fog. Original shadows use the same miniature map
+transform and are clipped to the battlefield, rather than appearing on the room floor.
+Vehicle reveal circles use the original radii: 8 tiles on the ground and 11 in a helicopter.
+
+Third-person mode follows behind and above your current vehicle, smoothing the follow and turning while your tracked
+head remains free to look around. It uses opaque VR, returning to tabletop passthrough for vehicle selection. Pausing
+opens a nearby screen for settings. Chase captures your current head heading so the vehicle starts ahead of a seated
+player; headset recenter realigns it without moving the battlefield. Your head remains free to look and lean.
+Original trees and soldiers face your changing view in both tabletop and chase; their ground shadows stay fixed.
+
+The Quest eye buffer is requested at 115% of the runtime's recommended width and height (about 32% more
+pixels), with dynamic foveation and 2x MSAA retained. This sharpens rendering, not the original sprite/texture detail.
+Performance, tracked placement and third-person comfort should be checked while wearing the headset during a match.
+
+The mission screen's **Online** option opens the normal Host/Join menus. Compatible Quest builds can play together
+over LAN or by internet room code. The APK includes the Android arm64 webrtc-native plugin and network permission.
+Internet play uses the existing public rendezvous/STUN/TURN service; separate-network and relay connectivity still need testing. Discovery and the actual
+connection handshake exclude desktop builds and mismatched Quest protocols. This is build compatibility gating, not
+cryptographic proof of the hardware. Both players must import their own matching PC maps: shipped game data is never
+sent to the other headset. Generated/custom maps retain their existing transfer path. Table placement, view mode and
+graphics are local to each player. Two-headset gameplay still needs hardware testing.
+
+**First launch:** sideload the APK using your usual Quest sideloading tool, copy your own PC game ZIP to the headset's
+**Download** folder over USB, then start Open Fire and choose **Select ZIP**. The Android system picker grants access to
+that file only; no broad storage permission or ADB data preparation is required. Import progress and errors appear in
+the game. Leave room for a private ZIP copy, any extracted disc image, and the converted data during setup. Once the
+import succeeds, the normal menus open; later launches reuse it without asking for the ZIP again. Cancellation or an
+invalid ZIP cannot activate partial data or replace a good copy. Updating with the same signed APK preserves imports.
+The APK contains no original game maps, art, sounds, music or films; it does include derived data tables, as described
+above. The selected ZIP is left unchanged.
+
+For developer testing, the older ADB transfer tool remains available. Install Android platform-tools and authorize USB,
+then from this repository in PowerShell run (replace the paths with yours):
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\quest-import.ps1 -Game "C:\path\to\Return Fire.zip" -Godot "C:\path\to\Godot_console.exe" -Adb "C:\path\to\adb.exe"
+```
+
+The script imports the PC copy locally, then streams small batches over ADB into the debuggable Quest app's private
+storage, checking each batch's file count before activating the complete import. It leaves the source unchanged and
+does not include game files in the APK. It does not overwrite an existing Quest copy: move or remove it first to
+replace one. The prepared PC copy remains in `%LOCALAPPDATA%\OpenFire\QuestImport` unless `-DataDir` is supplied.
+If ADB uses a nondefault server port, pass `-AdbServerPort <port>`.
+
+For a Quest build, install Python 3.11 or later and run `python tools/fetch-openxr-vendors.py` once, then configure the
+Android SDK and install Godot 4.8's Android build template. The pinned
+[OpenXR Vendors plugin](https://github.com/GodotVR/godot_openxr_vendors) supplies Meta passthrough; the Quest preset
+requires the headset's passthrough feature. If the running XR interface does not offer alpha blend, the game falls back
+to opaque VR. The plugin includes its vendor licence notices. The scene is not automatically anchored to a physical
+table; place it by hand using the grips. 3DO discs are not supported as game data.
 
 ## How to play
 

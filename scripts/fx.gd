@@ -10,6 +10,9 @@ extends Node3D
 ## Emitted for the effects an online client must replay (host only listens).
 signal played(kind: String, at: Vector3, scale: float)
 
+## Off in the headset: in the compatibility renderer a new light makes new shader variants (the first shot froze) and
+## costs a pass over everything it touches.
+static var lights := true
 static var _sphere: Mesh
 var _quiet := false
 static var _cube: BoxMesh
@@ -171,6 +174,8 @@ func muzzle_flash(at: Vector3) -> void:
 
 ## Brief light that lights up the ground and nearby models (fireballs, muzzle flashes).
 func _flash_light(at: Vector3, color: Color, energy: float, light_range: float, life: float) -> void:
+	if not lights:
+		return
 	var l := OmniLight3D.new()
 	l.position = at + Vector3(0, 0.8, 0)
 	l.light_color = color

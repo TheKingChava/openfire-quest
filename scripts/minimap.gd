@@ -143,7 +143,7 @@ func refresh() -> void:
 		if m.get("type") == "flag":  # only a found flag blinks
 			blink = fmod(Time.get_ticks_msec() / 1000.0, 0.6) >= 0.35
 			break
-	var now := [markers, center if radar_style else Vector2.ZERO, pointer, damage_frame, size, blink, _cells_changed]
+	var now := [markers, center if radar_style else Vector2.ZERO, pointer, damage_frame, size, blink, _cells_changed, FogOfWar.current.version if FogOfWar.current else -1]
 	if now != _drawn:
 		_drawn = now.duplicate(true)
 		queue_redraw()
@@ -164,6 +164,9 @@ func _draw() -> void:
 		src = Rect2(_tile_of(center) - span * 0.5, span)
 	draw_rect(Rect2(Vector2.ZERO, size), WATER)
 	draw_texture_rect_region(texture, Rect2(Vector2.ZERO, size), src)
+	var fog := FogOfWar.current
+	if fog:
+		draw_texture_rect_region(fog.texture, Rect2(Vector2.ZERO, size), src)
 	var px := size.y / src.size.y  # pixels per tile
 	var to_screen := func(tile: Vector2) -> Vector2: return (tile - src.position) * px
 	# Flag houses: a thin cross.
@@ -171,11 +174,15 @@ func _draw() -> void:
 		for cell in _world.flag_buildings[team]:
 			if _world.cell_stage(cell.x, cell.y) == MapWorld.Stage.DESTROYED:
 				continue
+			if fog and not fog.is_explored(_world.cell_center(cell.x, cell.y)):
+				continue
 			var p: Vector2 = to_screen.call(Vector2(cell) + Vector2(0.5, 0.5))
 			var arm := maxf(4.0, 0.55 * px)
 			draw_line(p - Vector2(arm, 0), p + Vector2(arm, 0), TeamPalette.turret(team), 1.0)
 			draw_line(p - Vector2(0, arm), p + Vector2(0, arm), TeamPalette.turret(team), 1.0)
 	for m in markers:
+		if fog and m.get("type") in ["flag", "drone"] and not fog.is_explored(m["pos"]):
+			continue
 		var p: Vector2 = to_screen.call(_tile_of(m["pos"]))
 		var team: int = clampi(int(m.get("team", 0)), 0, 1)
 		var cell := maxf(px, 2.0)

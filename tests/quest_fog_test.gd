@@ -1,0 +1,85 @@
+extends "res://tests/test_base.gd"
+
+
+func _initialize() -> void:
+	await process_frame
+	OriginalArt.use(false)
+	var arena := RfmMap.blank()
+	arena.tiles.fill(1)
+	arena.tiles[64 * MapWorld.COLS + 64] = 121
+	var world := MapWorld.new()
+	world.load_rfm(arena)
+	var game := Game.new()
+	game.process_mode = Node.PROCESS_MODE_DISABLED
+	root.add_child(game)
+	game.position = Vector3(3, 1, -2)
+	game.scale = Vector3.ONE * 0.02
+	game.terrain.batched = true
+	game.add_child(game.terrain)
+	game.terrain.build(world)
+	var fog := FogOfWar.new()
+	game.add_child(fog)
+	fog.setup(Rect2i(0, 0, MapWorld.COLS, MapWorld.ROWS))
+	var cell := Vector2i(64, 64)
+	var block := Vector2i(4, 4)
+	game.terrain._batch(block)
+	var batch := (game.terrain._batches[block] as MeshInstance3D).mesh
+	var masked := false
+	for surface in batch.get_surface_count():
+		masked = masked or batch.surface_get_material(surface) == MeshKit.quest_material()
+	_check(masked, "batched Open Fire trees and buildings use the exploration shader")
+	var units: Array[MeshInstance3D] = []
+	for label: String in ["vehicle", "turret", "soldier", "effect"]:
+		var mi := MeshInstance3D.new()
+		mi.name = label
+		mi.mesh = BoxMesh.new()
+		mi.position = MapWorld.to_3d(world.cell_center(cell.x, cell.y).x, world.cell_center(cell.x, cell.y).y)
+		game.add_child(mi)
+		units.append(mi)
+	var ui := SubViewport.new()
+	game.add_child(ui)
+	var display := MeshInstance3D.new()
+	display.mesh = BoxMesh.new()
+	ui.add_child(display)
+	fog._cull_geometry()
+	for unit in units:
+		_check(unit.layers == 0, "unexplored %s is hidden" % unit.name)
+	_check(display.layers == 1, "motor-pool viewport is not hidden by map exploration")
+	fog.reveal(world.cell_center(cell.x, cell.y), 1)
+	fog._cull_geometry()
+	for unit in units:
+		_check(unit.layers == 1, "revealed %s becomes visible" % unit.name)
+	var newcomer := MeshInstance3D.new()
+	newcomer.mesh = BoxMesh.new()
+	newcomer.position = MapWorld.to_3d(80, 80)
+	game.add_child(newcomer)
+	fog._cull_geometry()
+	_check(newcomer.layers == 0, "newly spawned objects are hidden outside the reveal")
+	var boundary := MeshInstance3D.new()
+	boundary.mesh = BoxMesh.new()
+	var edge := world.cell_center(cell.x + 1, cell.y)
+	boundary.position = MapWorld.to_3d(edge.x + MapWorld.TILE / 2.0 - 0.1, edge.y)
+	game.add_child(boundary)
+	fog._cull_geometry()
+	_check(boundary.layers == 0, "objects crossing into an unexplored tile remain concealed")
+	if OS.get_environment("OPENFIRE_TEST_MEDIA") != "":
+		GamePaths.data_override = OS.get_environment("OPENFIRE_TEST_MEDIA")
+		_check(OriginalArt.use(true), "private Original graphics load")
+		fog._cull_geometry()
+		_check(newcomer.layers == 1, "switching to Original restores sprite visibility handling")
+		var troops := Troops.new()
+		var soldier := troops._make_soldier(0)
+		_check(soldier is MeshInstance3D and soldier.get_instance_shader_parameter("face_viewer") == true,
+			"Original always uses headset-facing soldier sprites")
+		soldier.free()
+		troops.free()
+		OriginalArt.use(false)
+		fog._cull_geometry()
+		_check(newcomer.layers == 0, "switching back to Open Fire conceals unexplored objects")
+	fog.free()
+	_check(newcomer.layers == 1, "removing fog restores object render layers")
+	game.hazards._engine.free()
+	for node: Node in [game.fx, game.projectiles, game.turrets, game.troops, game.hazards, game.audio, game._ui, game.track_marks]:
+		node.free()
+	game.free()
+	_finish()

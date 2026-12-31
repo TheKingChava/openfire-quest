@@ -4,3 +4,6 @@ media/
 .DS_Store
 __pycache__/
 addons/webrtc_native/
+addons/godotopenxrvendors/
+android/build/
+android/.build_version

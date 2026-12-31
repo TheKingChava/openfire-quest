@@ -33,4 +33,5 @@ func place(at: Vector3, heading: float, pitch: float, gun: float) -> void:
 	transform = Transform3D(Basis.from_euler(Vector3(-pitch, -heading, 0)), at)
 	(_parts["Gun"] as Node3D).rotation.x = -gun
 	(_parts["Rotor"] as Node3D).rotation.y = -ROTOR_TURN * (Engine.get_physics_frames() % 16)
-	_shadow.transform = Transform3D(Basis(Vector3.UP, -heading), OriginalSprites.shadow_spot(at, at.y))
+	OriginalSprites.place_shadow(_shadow, get_parent_node_3d(),
+		Transform3D(Basis(Vector3.UP, -heading), OriginalSprites.shadow_spot(at, at.y)))

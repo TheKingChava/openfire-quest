@@ -1,0 +1,75 @@
+{
+  "diagram": [
+    ["Left trigger", "Secondary fire"],
+    ["Left grip", "Move / resize table"],
+    ["Left stick", "Drive / menu selection"],
+    ["X", "Pause / back"],
+    ["Y", "Third action"],
+    ["Right trigger", "Primary fire / select"],
+    ["Right grip", "Move / resize table"],
+    ["Right stick", "Aim / scroll; click: view"],
+    ["A", "Back in menus"],
+    ["B", "Third action"]
+  ],
+  "sections": [
+    {
+      "title": "Menus and vehicle selection",
+      "rows": [
+        ["Point + right trigger", "Select the pointed menu item"],
+        ["Left stick", "Move selection or choose a vehicle"],
+        ["Right stick", "Scroll a pointed menu"],
+        ["A or X", "Back"]
+      ]
+    },
+    {
+      "title": "Tabletop",
+      "rows": [
+        ["Left stick", "Drive relative to your view"],
+        ["Either grip", "Move the tabletop"],
+        ["Both grips", "Resize and rotate the tabletop"],
+        ["Right stick click", "Switch to chase when driving"],
+        ["X", "Pause"]
+      ]
+    },
+    {
+      "title": "Chase",
+      "rows": [
+        ["Left stick up/down", "Forward / reverse"],
+        ["Left stick left/right", "Steer"],
+        ["Right stick click", "Return to tabletop"],
+        ["X", "Pause"]
+      ]
+    },
+    {
+      "title": "Jeep",
+      "rows": [
+        ["Right trigger", "Throw grenade"],
+        ["Left trigger", "Toggle floats where permitted"],
+        ["B or Y", "Drop a carried flag"]
+      ]
+    },
+    {
+      "title": "Tank",
+      "rows": [
+        ["Right stick", "Turn turret"],
+        ["Right / left trigger", "Ground / anti-air shell"],
+        ["B or Y", "Centre turret"]
+      ]
+    },
+    {
+      "title": "ASV",
+      "rows": [
+        ["Right / left trigger", "Ground / anti-air missile"],
+        ["B or Y", "Lay a mine on land; release both triggers first"]
+      ]
+    },
+    {
+      "title": "Helicopter",
+      "rows": [
+        ["Right stick", "Strafe"],
+        ["B or Y", "Switch shells / missiles at cruising altitude; release both triggers first"],
+        ["Right / left trigger", "Fire selected weapon at ground / air"]
+      ]
+    }
+  ]
+}

@@ -34,5 +34,44 @@ common/physics_interpolation=true
 
 [rendering]
 
+textures/vram_compression/import_etc2_astc=true
 lights_and_shadows/directional_shadow/soft_shadow_filter_quality=4
 anti_aliasing/quality/msaa_3d=2
+renderer/rendering_method.quest="gl_compatibility"
+
+[shader_globals]
+
+quest_sprite_facing={
+"type": "bool",
+"value": false
+}
+tabletop_active={
+"type": "bool",
+"value": false
+}
+tabletop_bounds={
+"type": "vec4",
+"value": Vector4(-256, -256, 256, 256)
+}
+exploration_enabled={
+"type": "bool",
+"value": false
+}
+exploration_mask={
+"type": "sampler2D",
+"value": ""
+}
+tabletop_inverse={
+"type": "transform",
+"value": Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0)
+}
+
+[xr]
+
+openxr/enabled.quest=true
+openxr/default_action_map="res://data/quest_action_map.tres"
+openxr/extensions/eye_gaze_interaction.quest=false
+openxr/foveation_eye_tracked.quest=false
+openxr/extensions/meta/passthrough.quest=true
+openxr/foveation_level.quest=3
+openxr/foveation_dynamic.quest=true

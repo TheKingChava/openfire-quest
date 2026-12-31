@@ -7,10 +7,12 @@ render_mode specular_disabled;
 // World x/z of the opening: (min x, min z, max x, max z).
 uniform vec4 clip_rect;
 
+global uniform mat4 tabletop_inverse;
+
 varying vec3 world_pos;
 
 void vertex() {
-	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	world_pos = (tabletop_inverse * MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 }
 
 void fragment() {

@@ -14,23 +14,41 @@ class_name OnlineMatch
 extends RefCounted
 
 const GAME := "openfire"
+const QUEST_PROTOCOL := 1
 
 
 ## This computer's authentication data.
-static func hello() -> PackedByteArray:
-	return JSON.stringify({"game": GAME, "version": Updater.current_version()}).to_utf8_buffer()
+static func hello(quest := false) -> PackedByteArray:
+	var info := {"game": GAME, "version": Updater.current_version()}
+	if quest:
+		info["quest_protocol"] = QUEST_PROTOCOL
+	return JSON.stringify(info).to_utf8_buffer()
 
 
 ## "" when the other computer's `hello` matches this one; otherwise why not, for the player.
-static func check(data: PackedByteArray) -> String:
+static func check(data: PackedByteArray, quest := false) -> String:
 	var json := JSON.new()
 	var other: Variant = json.data if not data.is_empty() and json.parse(data.get_string_from_utf8()) == OK else null
 	if not other is Dictionary or other.get("game") != GAME:
 		return "The other computer runs an older Open Fire. You both need the same version (you have %s)." % Updater.current_version()
+	if quest and other.get("quest_protocol") != QUEST_PROTOCOL:
+		return "Quest multiplayer requires the same compatible Quest build on both headsets."
+	if not quest and other.has("quest_protocol"):
+		return "This game is for Quest builds only. Desktop builds cannot join it."
 	var theirs := str(other.get("version", ""))
 	if theirs != Updater.current_version():
 		return "The other computer runs Open Fire %s and you have %s. You both need the same version." % [theirs, Updater.current_version()]
 	return ""
+
+
+## Shipped PC maps aren't redistributed: Quest peers must already own the matching map locally.
+static func quest_payload(entry: Dictionary, bytes: PackedByteArray) -> Dictionary:
+	var supplied := not entry.has("rfm") and not str(entry.get("id", "")).begins_with("random:") \
+		and not str(entry.get("id", "")).begins_with("custom:")
+	var out := payload(entry, PackedByteArray() if supplied else bytes)
+	if supplied:
+		out["local_map_sha256"] = sha256(bytes)
+	return out
 
 
 ## What the host sends for `entry`: its id, name, player mode and level, and (but for a random map) the map's bytes

@@ -65,7 +65,8 @@ func _process(dt: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event is InputEventKey and event.pressed and not event.echo and _time > 0.3:
+	var pressed: bool = (event is InputEventKey or event is InputEventJoypadButton) and event.is_pressed() and not event.is_echo()
+	if pressed and _time > 0.3:
 		get_viewport().set_input_as_handled()
 		_finish()
 

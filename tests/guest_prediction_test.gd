@@ -432,7 +432,7 @@ func _lost() -> void:
 	await _leave()
 
 
-func _join(cells := {}) -> bool:
+func _join(cells := {}, quest := false) -> bool:
 	# Open sand from edge to edge with a bunker each: nothing to drive into, so what is measured is the line and not
 	# the map, and the test needs none of the original's files (it runs on GitHub too).
 	var arena := RfmMap.blank()
@@ -450,6 +450,13 @@ func _join(cells := {}) -> bool:
 		_sides.append(node)
 		var api := SceneMultiplayer.new()
 		set_multiplayer(api, node.get_path())
+		if quest:
+			api.auth_callback = func(id: int, data: PackedByteArray) -> void:
+				if OnlineMatch.check(data, true) == "":
+					api.complete_auth(id)
+				else:
+					api.multiplayer_peer.disconnect_peer(id)
+			api.peer_authenticating.connect(func(id: int) -> void: api.send_auth(id, OnlineMatch.hello(true)))
 		var peer := ENetMultiplayerPeer.new()
 		var err := peer.create_server(PORT, 1) if side == 0 else peer.create_client("127.0.0.1", PORT)
 		if err != OK:
@@ -483,7 +490,11 @@ func _leave() -> void:
 	_host.free()
 	_guest.free()
 	for node in _sides:
-		node.multiplayer.multiplayer_peer.close()
+		var api := node.multiplayer as SceneMultiplayer
+		api.auth_callback = Callable()
+		for connection: Dictionary in api.get_signal_connection_list("peer_authenticating"):
+			api.peer_authenticating.disconnect(connection["callable"])
+		api.multiplayer_peer.close()
 		node.queue_free()
 	_sides.clear()
 	Game.net_lag_ms = 0.0

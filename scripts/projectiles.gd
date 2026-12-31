@@ -339,18 +339,19 @@ func _place_visual(mi: MeshInstance3D, shot: Dictionary) -> void:
 		(mi as OriginalRound).place(MapWorld.to_3d(p.x, p.z, p.y) + _visual_offset(shot), gv)
 		return
 	mi.position = MapWorld.to_3d(p.x, p.z, p.y) + _visual_offset(shot)
+	# `basis` and the parent's transform, not `look_at`/`global_position`: the whole match may be moved and scaled.
 	if gv.length() > 0.01:
-		mi.look_at(mi.position + gv, Vector3.UP if absf(gv.normalized().y) < 0.99 else Vector3.FORWARD)
+		mi.basis = Basis.looking_at(gv, Vector3.UP if absf(gv.normalized().y) < 0.99 else Vector3.FORWARD)
 	if shot["weapon"] == "grenade":
 		mi.rotate_object_local(Vector3.RIGHT, Time.get_ticks_msec() / 1000.0 * 14.0)  # tumbling
 	var shadow := mi.get_node_or_null("Shadow") as Node3D
 	if shadow:
 		var ground := TerrainView.water_y() + 0.02 if world.water_level(p.x, p.z) > 0 else 0.03
-		shadow.global_position = Vector3(mi.position.x, ground, mi.position.z)
 		var long: bool = str(shot["weapon"]).contains("issile")
 		var flat_dir := Vector2(gv.x, gv.z)
-		shadow.rotation = Vector3(0, atan2(flat_dir.x, flat_dir.y) if flat_dir.length() > 0.01 else 0.0, 0)
-		shadow.scale = Vector3(1.0, 1.0, 3.5 if long else 1.0) * clampf(1.2 - (p.y - 0.5) * 0.08, 0.5, 1.2)
+		var turn := Basis(Vector3.UP, atan2(flat_dir.x, flat_dir.y) if flat_dir.length() > 0.01 else 0.0)
+		var size := Vector3(1.0, 1.0, 3.5 if long else 1.0) * clampf(1.2 - (p.y - 0.5) * 0.08, 0.5, 1.2)
+		shadow.global_transform = (mi.get_parent() as Node3D).global_transform * Transform3D(turn * Basis.from_scale(size), Vector3(mi.position.x, ground, mi.position.z))
 		shadow.visible = p.y > 0.4
 
 

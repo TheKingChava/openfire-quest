@@ -64,6 +64,15 @@ var _hole_mats: Array[ShaderMaterial] = []
 var _sea_floor_mat: ShaderMaterial
 var _water_mat: ShaderMaterial
 var _outer_sea_mat: StandardMaterial3D
+## The tabletop's sea, cut to the islands (world x, z); empty: the sea runs out to the horizon.
+var sea_area := Rect2()
+## The headset sees the whole map at once: what stands on its cells is drawn as one mesh a block of tiles, not one a cell
+## (a level-2 map has a thousand), and doesn't sway.
+var batched := false
+const BATCH := 16
+var _batches := {}  # block → the mesh drawn for it
+var _tree_batches := {}  # block → individually transformed Original tree surfaces
+var _stale := {}  # blocks whose cells changed
 
 static var _grain: ImageTexture
 static var _ground_mat: ShaderMaterial
@@ -116,7 +125,7 @@ func relook() -> void:
 	var pads := _pads
 	_booms = {}
 	_pads = {}
-	for d: Dictionary in [_props, _decks, _stubs, _swaying, _sway_chunks]:
+	for d: Dictionary in [_props, _decks, _stubs, _swaying, _sway_chunks, _batches, _tree_batches, _stale]:
 		d.clear()
 	_hole_mats.clear()
 	_ground = null
@@ -146,7 +155,7 @@ func _lay() -> void:
 	if OriginalArt.in_use():
 		_ground = OriginalGround.new()
 		add_child(_ground)
-		_ground.build(world)
+		_ground.build(world, sea_area)
 	else:
 		_build_chunks()
 		_build_kerbs()
@@ -156,6 +165,8 @@ func _lay() -> void:
 		if _busy_cell[i] == 1 or world.span[i] != MapWorld.Span.NONE:  # an empty cell has nothing to set up
 			@warning_ignore("integer_division")
 			_refresh_cell(i % MapWorld.COLS, i / MapWorld.COLS)
+	for block: Vector2i in _stale.keys():
+		_batch(block)
 	# The sea surface and floor lie across the bunker shafts: cut the openings out of both.
 	var holes: Array[Vector4] = []
 	var h := MapWorld.TILE * 0.5
@@ -323,10 +334,11 @@ func _build_chunks() -> void:
 				for x in range(cx * CHUNK_SUBS, (cx + 1) * CHUNK_SUBS):
 					var col := _shown(x, y)
 					var p00 := corners[y * nv + x]
-					# Bunker cells get a hole for the lift shaft (`Models.bunker_shaft`); degenerate triangles keep the
-					# arrays their fixed size.
+					# Bunker cells get a hole for the lift shaft (`Models.bunker_shaft`), and the tabletop has no seabed
+					# past its sea; degenerate triangles keep the arrays their fixed size.
 					@warning_ignore("integer_division")
-					if _bunker_cell[(y / SUBS_PER_TILE) * MapWorld.COLS + x / SUBS_PER_TILE] == 1:
+					if _bunker_cell[(y / SUBS_PER_TILE) * MapWorld.COLS + x / SUBS_PER_TILE] == 1 \
+							or (sea_area.has_area() and not sea_area.has_point(Vector2(x + 0.5, y + 0.5) * size - Vector2.ONE * MapWorld.HALF)):
 						var flat := Plane(p00, p00, p00).normal
 						for k in 6:
 							verts[i + k] = p00
@@ -437,6 +449,8 @@ func _build_kerbs() -> void:
 				count += 1
 	if count > 0:
 		var kerbs := k.instance("Kerbs")
+		if batched:
+			kerbs.material_override = MeshKit.quest_material()
 		# 0.08 wu tall: their shadow was a 1–2 px line beside them, for 92,000 shadow triangles a frame.
 		kerbs.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(kerbs)
@@ -461,12 +475,14 @@ func shade_sea(shade: Color) -> void:
 	_water_mat.set_shader_parameter("shallow_color", Scenery.color("shallow") * Color(shade, 1.0))
 	_water_mat.set_shader_parameter("deep_color", deep)
 	_water_mat.set_shader_parameter("foam_color", Scenery.color("foam") * Color(shade, 1.0))
-	_outer_sea_mat.albedo_color = Color(deep.r, deep.g, deep.b)
+	if _outer_sea_mat:
+		_outer_sea_mat.albedo_color = Color(deep.r, deep.g, deep.b)
 
 
 func _build_sea() -> void:
+	var cut := sea_area.has_area()
 	var floor_mesh := PlaneMesh.new()
-	floor_mesh.size = Vector2(3000, 3000)
+	floor_mesh.size = sea_area.size if cut else Vector2(3000, 3000)
 	var floor_mat := ShaderMaterial.new()
 	floor_mat.shader = preload("res://shaders/sea_floor.gdshader")
 	floor_mesh.material = floor_mat
@@ -476,6 +492,9 @@ func _build_sea() -> void:
 	floor_mi.name = "SeaFloor"
 	floor_mi.mesh = floor_mesh
 	floor_mi.position.y = DEEP_Y - 0.05
+	if cut:
+		var centre := sea_area.get_center()
+		floor_mi.position = Vector3(centre.x, floor_mi.position.y, centre.y)
 	add_child(floor_mi)
 
 	# Waves need vertices: a subdivided sheet over the map, a flat one beyond it.
@@ -485,16 +504,23 @@ func _build_sea() -> void:
 	_hole_mats.append(mat)
 	_water_mat = mat
 	var water := PlaneMesh.new()
-	water.size = Vector2(MapWorld.HALF * 2 + 80, MapWorld.HALF * 2 + 80)
-	water.subdivide_width = 220
-	water.subdivide_depth = 220
+	var whole := MapWorld.HALF * 2 + 80
+	water.size = sea_area.size if cut else Vector2(whole, whole)
+	water.subdivide_width = ceili(220.0 * water.size.x / whole)
+	water.subdivide_depth = ceili(220.0 * water.size.y / whole)
 	water.material = mat
 	var wmi := MeshInstance3D.new()
 	wmi.name = "Water"
 	wmi.mesh = water
 	wmi.position.y = WATER_Y
 	wmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	if cut:
+		wmi.position = Vector3(floor_mi.position.x, WATER_Y, floor_mi.position.z)
 	add_child(wmi)
+	if cut:
+		mat.set_shader_parameter("solid", true)
+		shade_sea(Color.WHITE)
+		return
 	var outer_mat := StandardMaterial3D.new()  # the water's deep colour, out to the horizon
 	outer_mat.roughness = 0.2
 	_outer_sea_mat = outer_mat
@@ -749,6 +775,7 @@ func _show_original(col: int, row: int) -> void:
 		if mi:
 			mi.queue_free()
 			_props.erase(i)
+		_mark_stale(col, row)
 		return
 	if mi == null:
 		mi = MeshInstance3D.new()
@@ -759,6 +786,12 @@ func _show_original(col: int, row: int) -> void:
 		var off := world.veg_offset(col, row)
 		mi.position = MapWorld.to_3d(c.x + off.x, c.y + off.y)
 	mi.mesh = mesh
+	mi.material_override = null
+	mi.scale = Vector3.ONE
+	var tile := world.tile_info(col, row)
+	mi.set_instance_shader_parameter("face_viewer", (tile.get("item", "") == "palm" or str(tile.get("shape", "")) == "BNO_TREE_S")
+		and world.cell_stage(col, row) != MapWorld.Stage.DESTROYED)
+	_mark_stale(col, row)
 
 
 ## What stands on a cell: its model, and how the one it replaces goes.
@@ -796,9 +829,12 @@ func _refresh_prop(col: int, row: int) -> void:
 		if palm_falls:
 			# The wreck appears as the falling palm lands (`_topple`), not under it.
 			mi.visible = false
-			_after(mi, TOPPLE_SEC, func() -> void: mi.visible = true)
+			_after(mi, TOPPLE_SEC, func() -> void:
+				mi.visible = true
+				_mark_stale(col, row))
 		elif not mi.visible and stage != MapWorld.Stage.DESTROYED:
 			mi.visible = true
+	_mark_stale(col, row)
 	var sway_shape = t.get("shape")
 	var sways: bool = mi != null and mesh != null and stage != MapWorld.Stage.DESTROYED and (str(sway_shape).begins_with("BNO_PALM") or sway_shape == "BNO_TREE_S" or cell_item == "palm")
 	if sways:
@@ -1054,9 +1090,83 @@ func _process(dt: float) -> void:
 		if was > 0.0 and b["angle"] == 0.0:
 			gate_shut.emit((b["node"] as Node3D).position)
 		_show_gate(b)
-	_sway_near_cameras()
+	if not batched:
+		_sway_near_cameras()
+	elif not _stale.is_empty():
+		_batch(_stale.keys()[0])  # one a frame: a block takes a few milliseconds
 	if world and _ground == null and (_warm_next < MapWorld.COLS * MapWorld.ROWS or not _warm_todo.is_empty()):
 		_warm_looks()
+
+
+func _mark_stale(col: int, row: int) -> void:
+	if batched:
+		@warning_ignore("integer_division")
+		_stale[Vector2i(col / BATCH, row / BATCH)] = true
+
+
+## Merges the shown props of `block` into one mesh per material; their own nodes stay, on no render layer.
+func _batch(block: Vector2i) -> void:
+	_stale.erase(block)
+	var tools := {}  # material → SurfaceTool
+	var trees := {}  # source mesh → surface → transforms
+	for row in range(block.y * BATCH, mini((block.y + 1) * BATCH, MapWorld.ROWS)):
+		for col in range(block.x * BATCH, mini((block.x + 1) * BATCH, MapWorld.COLS)):
+			var mi: MeshInstance3D = _props.get(world.idx(col, row))
+			if mi == null or mi.mesh == null:
+				continue
+			mi.layers = 0
+			if not mi.visible:
+				continue
+			for s in mi.mesh.get_surface_count():
+				var mat := mi.get_active_material(s)
+				if mi.get_instance_shader_parameter("face_viewer") == true and mat is ShaderMaterial \
+						and (mat as ShaderMaterial).shader == preload("res://shaders/original_art.gdshader"):
+					if not trees.has(mi.mesh):
+						trees[mi.mesh] = {}
+					if not trees[mi.mesh].has(s):
+						trees[mi.mesh][s] = []
+					trees[mi.mesh][s].append(mi.transform)
+					continue
+				if _ground == null and mat == MeshKit.material():
+					mat = MeshKit.quest_material()
+				if not tools.has(mat):
+					tools[mat] = SurfaceTool.new()
+				(tools[mat] as SurfaceTool).append_from(mi.mesh, s, mi.transform)
+	var merged := ArrayMesh.new()
+	for mat: Material in tools:
+		(tools[mat] as SurfaceTool).commit(merged)
+		merged.surface_set_material(merged.get_surface_count() - 1, mat)
+	var node: MeshInstance3D = _batches.get(block)
+	if node == null:
+		node = MeshInstance3D.new()
+		add_child(node)
+		_batches[block] = node
+	node.mesh = merged
+	if _tree_batches.has(block):
+		(_tree_batches[block] as Node).free()
+		_tree_batches.erase(block)
+	if trees.is_empty():
+		return
+	var group := Node3D.new()
+	add_child(group)
+	_tree_batches[block] = group
+	for mesh: Mesh in trees:
+		for surface: int in trees[mesh]:
+			var single := ArrayMesh.new()
+			single.add_surface_from_arrays(mesh.surface_get_primitive_type(surface), mesh.surface_get_arrays(surface))
+			single.surface_set_material(0, mesh.surface_get_material(surface))
+			var instances := MultiMesh.new()
+			instances.transform_format = MultiMesh.TRANSFORM_3D
+			instances.mesh = single
+			var transforms: Array = trees[mesh][surface]
+			instances.instance_count = transforms.size()
+			for i in transforms.size():
+				instances.set_instance_transform(i, transforms[i])
+			var rendered := MultiMeshInstance3D.new()
+			rendered.multimesh = instances
+			rendered.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			rendered.set_instance_shader_parameter("face_viewer", true)
+			group.add_child(rendered)
 
 
 ## A gate as far open as it is.

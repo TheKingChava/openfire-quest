@@ -532,7 +532,7 @@ func _kill(t: Dictionary) -> void:
 ## A dead man as he shows: flattened on a splat, or the original's body.
 func _lay_flat(t: Dictionary) -> void:
 	var node: Node3D = t["node"]
-	node.scale = Vector3(1.4, 0.12, 1.4)  # flattened
+	node.scale = Vector3(1.4, 0.12, 1.4)
 	node.rotation.z = randf_range(-0.3, 0.3)
 	# A few splat shapes, built once each, instead of a new mesh per man (the draw still takes one `randi`, as before).
 	var shape := randi() % SPLAT_SHAPES
@@ -644,6 +644,7 @@ func _make_soldier(team: int) -> Node3D:
 	if OriginalArt.in_use():
 		var picture := MeshInstance3D.new()
 		picture.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		picture.set_instance_shader_parameter("face_viewer", true)
 		return picture
 	if not _meshes.has(team):
 		var paint := Models.team_color(team)

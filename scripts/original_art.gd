@@ -162,7 +162,7 @@ static func wanted() -> bool:
 
 ## Whether the player picked them (Configure → Screen, or `forced`).
 static func picked() -> bool:
-	return (forced if forced != "" else str(Progress.setting(SETTING, OPEN_FIRE))) == ORIGINAL
+	return (forced if forced != "" else str(Progress.setting(SETTING, ORIGINAL if OS.has_feature("quest") else OPEN_FIRE))) == ORIGINAL
 
 
 ## Whether the copy in use has the two files. One read before there were Original graphics lacks them

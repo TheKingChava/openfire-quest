@@ -50,13 +50,35 @@ static func has_media() -> bool:
 static func media() -> String:
 	if _media == "":
 		var dev := dev_media and DirAccess.dir_exists_absolute(DEV_MEDIA.path_join("maps"))
+		var quest_copy := quest_media(OS.get_system_dir(OS.SYSTEM_DIR_DOCUMENTS, false), original_dir()) if OS.has_feature("quest") else ""
 		if dev and _scripted:
 			_media = DEV_MEDIA
+		elif quest_copy != "":
+			_media = quest_copy
 		elif FileAccess.file_exists(original_dir().path_join(OriginalImport.MANIFEST)):
 			_media = original_dir()
 		elif dev:
 			_media = DEV_MEDIA
 	return _media
+
+
+## The marker is transferred last, so an interrupted USB copy is never used as a complete import.
+static func quest_external_media(documents: String) -> String:
+	if documents == "":
+		return ""
+	var original := documents.path_join("openfire-original")
+	return original if _quest_copy_ready(original) else ""
+
+
+static func quest_media(documents: String, internal_original: String) -> String:
+	var external := quest_external_media(documents)
+	if external != "":
+		return external
+	return internal_original if _quest_copy_ready(internal_original) else ""
+
+
+static func _quest_copy_ready(original: String) -> bool:
+	return FileAccess.file_exists(original.path_join(".ready")) and FileAccess.file_exists(original.path_join(OriginalImport.MANIFEST))
 
 
 ## Look again after an import (or in tests, after changing `data_override`).

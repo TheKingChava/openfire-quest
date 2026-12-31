@@ -917,19 +917,23 @@ func _fire(spec: Dictionary) -> void:
 	spec["shooter"] = self
 	# The shot itself keeps the original's muzzle; only its model and smoke come from the real launcher: a tank
 	# shell leaves the gun's tip, an ASV missile a tube mouth, and the back-blast ("exhaust": rear point, outward
-	# direction, Godot space) blows out of that tube's rear or the helicopter rack's.
+	# direction, Godot space) blows out of that tube's rear or the helicopter rack's. The match may be moved and scaled
+	# (the tabletop), so the models' world points are taken back into its own space.
+	var parent := get_parent() as Node3D
+	var to_match := parent.global_transform.affine_inverse() if parent and parent.is_inside_tree() else Transform3D.IDENTITY
 	if _muzzle and str(spec["weapon"]).begins_with("tankShell"):
-		spec["visual_from"] = _muzzle.global_position
+		spec["visual_from"] = to_match * _muzzle.global_position
 	elif not _tubes.is_empty() and str(spec["weapon"]).begins_with("asvMissile"):
 		var tube := _tubes[_next_tube]
 		_next_tube = (_next_tube + 1) % _tubes.size()
-		var rear := tube.to_global(Vector3(0, 0, Models.ASV_TUBE_LENGTH))
-		spec["visual_from"] = tube.global_position
-		spec["exhaust"] = [rear, (rear - tube.global_position).normalized()]
+		var rear := to_match * tube.to_global(Vector3(0, 0, Models.ASV_TUBE_LENGTH))
+		var mouth := to_match * tube.global_position
+		spec["visual_from"] = mouth
+		spec["exhaust"] = [rear, (rear - mouth).normalized()]
 	elif not _racks.is_empty() and str(spec["weapon"]).begins_with("heliMissile"):
 		var at := MapWorld.to_3d(m["origin"].x, m["origin"].z, m["origin"].y)
-		var rack := _racks[0] if _racks[0].global_position.distance_to(at) < _racks[1].global_position.distance_to(at) else _racks[1]
-		spec["exhaust"] = [rack.global_position, rack.global_basis.z.normalized()]
+		var rack := _racks[0] if (to_match * _racks[0].global_position).distance_to(at) < (to_match * _racks[1].global_position).distance_to(at) else _racks[1]
+		spec["exhaust"] = [to_match * rack.global_position, (to_match.basis * rack.global_basis.z).normalized()]
 	fired.emit(spec)
 
 

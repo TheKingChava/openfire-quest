@@ -16,6 +16,7 @@ const GAME := "openfire"
 
 ## What this host announces; {} while only listening.
 var announce := {}
+var quest_only := OS.has_feature("quest")
 ## Where announcements go: the network's broadcast address (tests set 127.0.0.1).
 var target := "255.255.255.255"
 
@@ -51,6 +52,8 @@ func _process(_delta: float) -> void:
 		var msg := announce.duplicate()
 		msg["game"] = GAME
 		msg["version"] = Updater.current_version()
+		if quest_only:
+			msg["quest_protocol"] = OnlineMatch.QUEST_PROTOCOL
 		_udp.put_packet(JSON.stringify(msg).to_utf8_buffer())
 	if not _listening:
 		return
@@ -58,7 +61,7 @@ func _process(_delta: float) -> void:
 	while _udp.get_available_packet_count() > 0:
 		var bytes := _udp.get_packet()
 		var from := _udp.get_packet_ip()
-		var game := parse(bytes, from)
+		var game := parse(bytes, from, quest_only)
 		if game.is_empty():
 			continue
 		changed = changed or not _heard.has(from) or _heard[from]["game"] != game
@@ -79,12 +82,14 @@ func games() -> Array:
 
 
 ## One announcement as a game entry ({} when it isn't an Open Fire game of this version).
-static func parse(bytes: PackedByteArray, from: String) -> Dictionary:
+static func parse(bytes: PackedByteArray, from: String, quest := false) -> Dictionary:
 	var json := JSON.new()
 	if bytes.size() > 1024 or json.parse(bytes.get_string_from_utf8()) != OK or not json.data is Dictionary:
 		return {}
 	var d: Dictionary = json.data
 	if d.get("game") != GAME or str(d.get("version", "")) != Updater.current_version():
+		return {}
+	if quest and d.get("quest_protocol") != OnlineMatch.QUEST_PROTOCOL or not quest and d.has("quest_protocol"):
 		return {}
 	return {"name": str(d.get("name", "")).left(24), "map": str(d.get("map", "")).left(40), "code": str(d.get("code", "")).left(12),
 		"address": from, "port": int(d.get("port", 24680))}

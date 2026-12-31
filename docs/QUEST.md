@@ -1,0 +1,130 @@
+# Quest 3 guide
+
+Open Fire Quest is an unofficial fan adaptation. It is not affiliated with or endorsed by the Return Fire rights
+holders or Open Fire's authors. Its source includes tables derived from Return Fire; the original game's maps, art,
+sounds, music and films must come from your own copy.
+
+## What you need
+
+- A Quest 3, its two Touch controllers and a computer with a USB data cable.
+- Your own **PC Return Fire** ZIP. A PC game ZIP was tested with this build. A 3DO BIN is not supported; other editions
+  and archive layouts have not all been verified.
+- The APK from this project's release. It does not contain your game files.
+
+## Install
+
+1. Enable developer mode for your Quest using Meta's current developer instructions. This step has not been verified
+   as part of this build.
+2. Connect the headset to the computer and accept the USB debugging prompt inside the headset.
+3. Install the APK using SideQuest (not independently verified here), or install Android platform-tools and run:
+
+   ```text
+   adb install -r OpenFire-Quest-MR.apk
+   ```
+
+4. Copy your own PC game ZIP to the headset's **Download** folder. Start Open Fire from the headset's app library.
+5. On first launch, choose **Select ZIP**, pick the ZIP, and wait for import to complete. The original ZIP is not
+   modified. Leave enough free space for the copied ZIP, extraction and imported data. Later launches reuse the import.
+
+## Controls
+
+The diagram and the tables below come from the same controller bindings used in the in-game Controls screen.
+
+![Quest Touch controllers and bindings](../assets/quest_controls.png)
+
+Controller models: [WebXR Input Profiles](../assets/quest_controls_license.txt), MIT license; rendered and labeled for this guide.
+
+<!-- quest-controls:start -->
+
+### Menus and vehicle selection
+
+| Control | Action |
+| --- | --- |
+| Point + right trigger | Select the pointed menu item |
+| Left stick | Move selection or choose a vehicle |
+| Right stick | Scroll a pointed menu |
+| A or X | Back |
+
+### Tabletop
+
+| Control | Action |
+| --- | --- |
+| Left stick | Drive relative to your view |
+| Either grip | Move the tabletop |
+| Both grips | Resize and rotate the tabletop |
+| Right stick click | Switch to chase when driving |
+| X | Pause |
+
+### Chase
+
+| Control | Action |
+| --- | --- |
+| Left stick up/down | Forward / reverse |
+| Left stick left/right | Steer |
+| Right stick click | Return to tabletop |
+| X | Pause |
+
+### Jeep
+
+| Control | Action |
+| --- | --- |
+| Right trigger | Throw grenade |
+| Left trigger | Toggle floats where permitted |
+| B or Y | Drop a carried flag |
+
+### Tank
+
+| Control | Action |
+| --- | --- |
+| Right stick | Turn turret |
+| Right / left trigger | Ground / anti-air shell |
+| B or Y | Centre turret |
+
+### ASV
+
+| Control | Action |
+| --- | --- |
+| Right / left trigger | Ground / anti-air missile |
+| B or Y | Lay a mine on land; release both triggers first |
+
+### Helicopter
+
+| Control | Action |
+| --- | --- |
+| Right stick | Strafe |
+| B or Y | Switch shells / missiles at cruising altitude; release both triggers first |
+| Right / left trigger | Fire selected weapon at ground / air |
+
+<!-- quest-controls:end -->
+
+## Play
+
+1. Start a Training game and select a map and vehicle. The playable island appears in front of you; your real table is
+   visible through passthrough. Hold a grip to move it, or both grips to resize and rotate it.
+2. Explore to reveal the island. Find the enemy flag by destroying its flag building, collect the flag with the jeep,
+   and drive the jeep back to your base.
+3. Click the right stick while driving for chase view. Click again to return to the tabletop. Your head can look around.
+4. In an ASV, release both triggers and press B or Y to lay a mine on land. Mines have a cooldown and arm after a delay.
+   In an airborne helicopter, B or Y switches shells and missiles; release the button before firing.
+5. Press X to pause and choose **Configure** for settings. Original uses the original's sprites; Open Fire uses its 3D
+   graphics. The player's chosen team colour applies to their units.
+
+## Internet multiplayer
+
+On the mission screen choose **Online**, then Host or Join and use the six-letter code. Each player needs a compatible
+Quest build and their own matching imported PC game maps. Internet rendezvous and relay depend on an external service;
+two physical headsets on separate networks have not yet been verified. LAN is also supported.
+
+## Updating and troubleshooting
+
+- Install an update signed with the same key using `adb install -r` (or your sideloading tool's update option). Do not
+  uninstall or clear app data if you want to keep your import and settings. Updating with `adb install -r` has been
+  tested; the SideQuest update path has not. This build is signed with an Android debug key; a build signed with a
+  different key cannot update it in place.
+- If import fails, check that the ZIP is your PC release, is readable in the Android file picker, and that enough free
+  space remains. The 3DO BIN cannot be used.
+- If passthrough is unavailable, the game falls back to opaque VR. Recenter or move the table with the grips.
+- If a mine or helicopter toggle does not respond, release both triggers first; the helicopter must have reached flight
+  altitude and mines cannot be placed in deep water.
+- If internet joining fails, verify both headsets have internet and compatible builds; the external rendezvous/relay
+  service or restrictive networks may prevent a connection.

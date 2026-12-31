@@ -5,6 +5,7 @@
 Open Fire is a remake of Return Fire by Silent Software. The original's maps, sounds, music, films and vehicle icons,
 and the art its Original graphics are drawn with, come from the player's own copy at runtime; none of them are in this
 repository. The in-game Credits screen thanks the original team first.
+The `data/` directory does contain tables derived from the original game, as documented in `docs/DEVELOPMENT.md`.
 
 ## Engine
 
@@ -27,6 +28,12 @@ MIT, copyright 2026 PetterRuud) and Godot's [webrtc-native](https://github.com/g
 | [plog](https://github.com/SergiusTheBest/plog)                     | MIT                                  |
 
 Their licence texts are in the `licenses/` folder of every download. Their source, unchanged, is at the links above.
+
+## Quest build
+
+The Quest APK bundles Godot OpenXR Vendors and Meta OpenXR components. Their notices, along with Godot's bundled
+third-party notices, the network dependencies' licences and the font licences, are in `assets/licenses/` and the APK.
+The controller diagram uses Touch Plus models from WebXR Input Profiles; see `assets/quest_controls_license.txt`.
 
 ## Fonts
 

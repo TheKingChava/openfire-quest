@@ -495,7 +495,7 @@ func _place_missile(node: MeshInstance3D, at: Vector3, dir: Vector3) -> void:
 		fx.original.trail(at, dir)
 		return
 	node.position = at
-	node.look_at(at + dir, Vector3.UP if absf(dir.y) < 0.99 else Vector3.FORWARD)
+	node.basis = Basis.looking_at(dir, Vector3.UP if absf(dir.y) < 0.99 else Vector3.FORWARD) * Basis.from_scale(node.scale)
 
 
 func export_state() -> Dictionary:

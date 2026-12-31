@@ -152,6 +152,11 @@ static func shadow_spot(at: Vector3, height: float) -> Vector3:
 	return Vector3(at.x + height * 85.0 / 256.0, 0.0, at.z - height * 0.5)
 
 
+## Top-level shadows don't inherit their parent's tabletop transform.
+static func place_shadow(shadow: Node3D, space: Node3D, local: Transform3D) -> void:
+	shadow.transform = (space.global_transform if space != null and space.is_inside_tree() else Transform3D.IDENTITY) * local
+
+
 static func mine(state: Mine) -> Mesh:
 	return OriginalArt.made("mine|%d" % state, func(b: OriginalArt.Builder) -> void:
 		b.flat(Rect2(-MINE_HALF, -MINE_HALF, MINE_HALF * 2, MINE_HALF * 2), MINE_CELS[state], 0, LIFT_FLAT))

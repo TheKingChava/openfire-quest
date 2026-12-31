@@ -26,6 +26,8 @@ const ONCE := ["tank_death", "jeep_death", "asv_death", "heli_death", "discovery
 ## shared by every `Audio`, so a new match reads nothing again. `warm_up` fills it behind the title screen.
 static var _streams := {}
 static var _warm_thread: Thread
+## In the headset the whole battlefield is on the table: enemy fire is heard from further off, over quieter music.
+static var tabletop := false
 var _music := AudioStreamPlayer.new()
 ## The original's mixer (`SoundMix`): which sounds play, and how loud on each speaker. Each of its voices plays on a
 ## pair of players here, one a speaker: the left one plays only the sample's left channel, the right one only its
@@ -50,7 +52,10 @@ var _audible := DisplayServer.get_name() != "headless"
 
 ## The players are children from the start, so an `Audio` freed before it ever enters the tree takes them with it.
 func _init() -> void:
-	_music.volume_db = -10.0
+	_music.volume_db = -18.0 if tabletop else -10.0
+	if tabletop:
+		mix.reach = 1600
+		mix.fade = 1300
 	add_child(_music)
 	_music.finished.connect(_on_music_finished)
 	for i in SoundMix.VOICES:

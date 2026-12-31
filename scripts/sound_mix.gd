@@ -143,6 +143,9 @@ var ears: Array = [null, null]
 var ear_gain: Array[float] = [1.0, 1.0]
 ## The sound clock, in seconds.
 var clock := 0.0
+## How far a sound carries and over how much of that it fades (px).
+var reach := REACH_PX
+var fade := FADE_PX
 
 
 func _init() -> void:
@@ -248,10 +251,10 @@ func _gain(ear: int, at: Variant) -> int:
 	var to: Vector3 = ears[ear]
 	# `sub_427070` floors each axis of (ear − source) in 16.16 before squaring.
 	var d := Vector3i((to - from).floor())
-	var g := REACH_PX - int(sqrt(float(d.x * d.x + d.y * d.y + d.z * d.z)))
+	var g := reach - int(sqrt(float(d.x * d.x + d.y * d.y + d.z * d.z)))
 	if g <= 0:
 		return 0
-	var gain := 0x10000 if g > FADE_PX else (g << 16) / FADE_PX
+	var gain := 0x10000 if g > fade else (g << 16) / fade
 	if ear_gain[ear] < 1.0:
 		gain = int(gain * ear_gain[ear])
 	return gain

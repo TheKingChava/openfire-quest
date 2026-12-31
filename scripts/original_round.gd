@@ -39,4 +39,5 @@ func place(at: Vector3, dir: Vector3) -> void:
 	if _kind == "grenade" or _kind == "shell":
 		turn = Basis(Vector3.RIGHT, TIP) * turn
 	transform = Transform3D(turn, at)
-	_shadow.transform = Transform3D(yaw, OriginalSprites.shadow_spot(at, maxf(at.y, 0.0)))
+	OriginalSprites.place_shadow(_shadow, get_parent_node_3d(),
+		Transform3D(yaw, OriginalSprites.shadow_spot(at, maxf(at.y, 0.0))))

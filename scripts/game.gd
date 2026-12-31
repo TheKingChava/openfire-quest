@@ -135,6 +135,13 @@ var flags: Array[Dictionary] = []
 var result := -1  # winning team, -1 while playing
 var wrecks: Array[Vehicle] = []
 var autoplay := false
+## Non-null only in the standalone Quest build; the same simulation consumes its controller input.
+var quest_controls: QuestTabletop
+## How far the tabletop's sea reaches past the islands, in tiles.
+const TABLETOP_SEA_TILES := 1
+## Hide unexplored terrain without drawing visible fog or clouds.
+const TABLETOP_FOG := true
+var _fog: FogOfWar
 ## Player names by seat (set by the menu before `start`).
 var names: Array = ["Player 1", "Player 2"]
 ## "flag" (default) attacks the enemy flag building; "home" drives out and back into the bunker.
@@ -215,7 +222,14 @@ func start(entry: Dictionary, p_mode: int = Mode.SOLO) -> bool:
 	var f := FileAccess.open("res://data/vehicle-stats.json", FileAccess.READ)
 	vehicle_stats = JSON.parse_string(f.get_as_text())["vehicles"]
 	world.load_rfm(rfm)
-
+	if quest_controls:
+		# The tabletop's sea stops a few tiles round the islands, which are centred on the table.
+		var land := world.land_rect().grow(TABLETOP_SEA_TILES)
+		terrain.sea_area = Rect2(Vector2(land.position) * MapWorld.TILE - Vector2.ONE * MapWorld.HALF, Vector2(land.size) * MapWorld.TILE)
+		terrain.batched = true
+		quest_controls.frame_map(
+			AABB(Vector3(-MapWorld.HALF, 0.0, -MapWorld.HALF), Vector3(MapWorld.COLS * MapWorld.TILE, 0.0, MapWorld.ROWS * MapWorld.TILE)),
+			AABB(Vector3(terrain.sea_area.position.x, 0.0, terrain.sea_area.position.y), Vector3(terrain.sea_area.size.x, 0.0, terrain.sea_area.size.y)))
 	_build_environment()
 	terrain.name = "Terrain"
 	add_child(terrain)
@@ -294,6 +308,8 @@ func start(entry: Dictionary, p_mode: int = Mode.SOLO) -> bool:
 		flags.append(flag)
 
 	_build_views()
+	if quest_controls and mode == Mode.SOLO and TABLETOP_FOG:
+		_add_fog()
 	set_daylight(Daylight.wanted())
 	_build_snow()
 	if mode == Mode.VS_CPU:
@@ -410,8 +426,10 @@ func _add_fx() -> void:
 		fx.played.connect(func(kind: String, at: Vector3, s: float) -> void: _to_client("net_fx", [kind, at, s]))
 
 
-## Clouds and gulls over the map; the original has none.
+## Clouds and gulls over the map; the original has none, and they would hide the tabletop.
 func _build_sky() -> void:
+	if quest_controls:
+		return
 	var there := get_node_or_null("Sky")
 	if there and OriginalArt.in_use():
 		there.free()
@@ -427,7 +445,7 @@ func _build_snow() -> void:
 	for snow in _snow:
 		snow.free()
 	_snow.clear()
-	if Scenery.number("snowfall") <= 0.0:
+	if Scenery.number("snowfall") <= 0.0 or quest_controls:  # the flakes fall in room space
 		return
 	var watching: Array = seats.filter(func(s: Seat) -> bool: return s.view != null)
 	for i in watching.size():
@@ -442,6 +460,7 @@ func _build_views() -> void:
 	var bg := ColorRect.new()
 	bg.color = Color.BLACK
 	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bg.visible = quest_controls == null
 	_ui.add_child(bg)
 	_ui.add_child(row)
 	var solo_view := mode != Mode.HOTSEAT
@@ -451,7 +470,7 @@ func _build_views() -> void:
 		var view := PlayerView.new()
 		view.name = "View%d" % (seat.slot + 1)
 		row.add_child(view)
-		view.setup(seat.slot, seat.team, world, vehicle_stats, rfm.map_name, seat.bindings, solo_view)
+		view.setup(seat.slot, seat.team, world, vehicle_stats, rfm.map_name, seat.bindings, solo_view, quest_controls != null)
 		view.camera.pane = -1 if solo_view else view.get_index()
 		view.camera.match_style = camera_style
 		var spawn := seat.pad if seat.has_pad else Vector2.ZERO
@@ -465,6 +484,8 @@ func _build_environment() -> void:
 	var env := WorldEnvironment.new()
 	var e := Environment.new()
 	e.background_mode = Environment.BG_COLOR
+	if quest_controls and quest_controls.passthrough_enabled:
+		e.background_color = Color(0.0, 0.0, 0.0, 0.0)
 	e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	e.ssao_radius = 1.5
 	e.ssao_intensity = 1.2
@@ -483,12 +504,13 @@ func _build_environment() -> void:
 ## The scenery's own light. The Original graphics show their colours as they are: no film look, no darkened corners, and
 ## no shadows but the original's own pictures of them, so the sun needn't work any out.
 func _light() -> void:
-	_environment.background_color = Scenery.color("sky")
+	_environment.background_color = Color(0.0, 0.0, 0.0, 0.0) if quest_controls and quest_controls.passthrough_enabled else Scenery.color("sky")
 	_environment.ambient_light_color = Scenery.color("ambient")
 	_environment.ambient_light_energy = Scenery.number("ambient_energy")
 	_environment.tonemap_mode = Environment.TONE_MAPPER_LINEAR if OriginalArt.in_use() else Environment.TONE_MAPPER_FILMIC
-	_environment.ssao_enabled = Display.corner_shade()
-	_sun.shadow_enabled = not OriginalArt.in_use()
+	# The headset draws both eyes at once, through a mobile chip: no shadow or corner-shade passes there.
+	_environment.ssao_enabled = Display.corner_shade() and quest_controls == null
+	_sun.shadow_enabled = not OriginalArt.in_use() and quest_controls == null
 	_sun.rotation = Vector3(deg_to_rad(Scenery.number("sun_pitch")), deg_to_rad(Daylight.NOON_YAW), 0)
 	_sun.light_energy = Scenery.number("sun_energy")
 	_sun.light_color = Scenery.color("sun")
@@ -497,7 +519,7 @@ func _light() -> void:
 ## Turns the day-night cycle (`Daylight`) on or off for this match: on, from the morning; off, back in the
 ## scenery's own light at once. The player's own (Configure → Screen), so it can change while the match is paused.
 func set_daylight(on: bool) -> void:
-	on = on and not OriginalArt.in_use()  # the original's day never ends
+	on = on and not OriginalArt.in_use() and quest_controls == null  # the original's day never ends; no night sky in the room
 	if on == (daylight != null):
 		return
 	if not on:
@@ -513,6 +535,17 @@ func set_daylight(on: bool) -> void:
 		if seat.view:
 			daylight.pools.append(seat.view.pool)
 	add_child(daylight)
+
+# Quest only: the map starts under fog so the flag has to be searched for.
+func _add_fog() -> void:
+	var fog := FogOfWar.new()
+	fog.name = "FogOfWar"
+	add_child(fog)
+	fog.setup(world.land_rect().grow(TABLETOP_SEA_TILES).intersection(Rect2i(0, 0, MapWorld.COLS, MapWorld.ROWS)))
+	for seat in seats:
+		if seat.local and seat.has_pad:
+			fog.reveal(seat.pad, FogOfWar.HOME_RADIUS)
+	_fog = fog
 
 
 # ── motor pool ────────────────────────────────────────────────────────────────
@@ -728,6 +761,8 @@ func _seat_input(seat: Seat) -> Dictionary:
 	if seat.ai:
 		return seat.ai.drive(get_physics_process_delta_time())
 	if seat.local:
+		if quest_controls:
+			return quest_controls.read_vehicle_input(seat.vehicle)
 		if input_source.is_valid():
 			return input_source.call(seat)
 		return Bindings.read_with_pad(seat.bindings, seat.vehicle.kind == "helicopter", seat.gamepad)
@@ -1339,7 +1374,7 @@ func _place_flag_nodes() -> void:
 		var node: Node3D = flag["node"]
 		match flag["state"]:
 			"ground":
-				node.visible = true
+				node.visible = _fog == null or _fog.is_explored(flag["pos"])
 				var p: Vector2 = flag["pos"]
 				var afloat := world.surface(p.x, p.y) == "water"
 				_flag_part(flag, "Foot").visible = not afloat
@@ -1374,7 +1409,7 @@ func _place_original_flags() -> void:
 		var node := flag["node"] as MeshInstance3D
 		var carrier: Seat = seats[flag["carrier"]] if flag["state"] == "carried" and flag["carrier"] >= 0 and flag["carrier"] < seats.size() else null
 		var v := carrier.vehicle if carrier else null
-		node.visible = flag["state"] == "ground" or v != null
+		node.visible = (flag["state"] == "ground" or v != null) and (_fog == null or _fog.is_explored(Vector2(v.x, v.z) if v else flag["pos"]))
 		if not node.visible:
 			flag["frame"] = 0.0  # it starts over
 			continue
@@ -1736,6 +1771,10 @@ func _update_views() -> void:
 			view.minimap.stop_aiming()
 	_update_ears()
 	_hold_loops(result < 0)
+	if _fog:
+		for seat in seats:
+			if seat.local and seat.vehicle and not seat.vehicle.is_destroyed():
+				_fog.reveal(Vector2(seat.vehicle.x, seat.vehicle.z), FogOfWar.HELI_SIGHT_RADIUS if seat.vehicle.kind == "helicopter" else FogOfWar.SIGHT_RADIUS)
 
 
 ## Where this screen hears from (`Audio.set_ears`), each frame: one view hears with two ears ten px either side of its
@@ -2143,7 +2182,9 @@ func _client_frame(dt: float) -> void:
 		# is taken up from where the host has it then, not from the inputs sent into the silence.
 		_input_log.clear()
 	if seat.state == State.DRIVING and seat.vehicle and result < 0:
-		if input_source.is_valid():
+		if quest_controls:
+			input = quest_controls.read_vehicle_input(seat.vehicle)
+		elif input_source.is_valid():
 			input = input_source.call(seat)
 		elif autoplay:
 			input = _autopilot(seat)

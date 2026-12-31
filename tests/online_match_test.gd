@@ -18,6 +18,13 @@ func _initialize() -> void:
 	_check(OnlineMatch.check(other).contains("0.0.1") and OnlineMatch.check(other).contains(me), "another version is turned away, naming both: %s" % OnlineMatch.check(other))
 	_check(OnlineMatch.check(PackedByteArray()).contains("older Open Fire"), "a game from before the check (nothing sent) is turned away")
 	_check(OnlineMatch.check("not json".to_utf8_buffer()) != "", "nor anything that isn't a hello")
+	_check(OnlineMatch.check(OnlineMatch.hello(true), true) == "", "matching Quest builds connect")
+	_check(OnlineMatch.check(OnlineMatch.hello(), true) != "" and OnlineMatch.check(OnlineMatch.hello(true)) != "",
+		"Quest and desktop reject each other during authentication, in both directions")
+	var wrong_quest := JSON.stringify({"game": "openfire", "version": me, "quest_protocol": OnlineMatch.QUEST_PROTOCOL + 1}).to_utf8_buffer()
+	_check(OnlineMatch.check(wrong_quest, true) != "", "incompatible Quest protocols cannot connect")
+	_check(OnlineMatch.check(JSON.stringify({"game": "openfire", "version": "0.0.1", "quest_protocol": OnlineMatch.QUEST_PROTOCOL}).to_utf8_buffer(), true) != "",
+		"Quest protocol does not bypass exact version checking")
 
 	var m := MapGenerator.generate(12, 2)
 	m.map_name = "Test Island"
@@ -25,6 +32,10 @@ func _initialize() -> void:
 	_check(not bytes.is_empty(), "a made-up map writes")
 	var entry := {"id": "custom:Test Island.rfm", "name": "Test Island", "playerMode": "2player", "level": -1, "path": "", "rfm": m}
 	var p := OnlineMatch.payload(entry, bytes)
+	var original := OnlineMatch.quest_payload({"id": "rfmap101", "name": "Original", "playerMode": "2player"}, bytes)
+	_check(not original.has("map") and original.get("local_map_sha256") == OnlineMatch.sha256(bytes),
+		"Quest shipped-map payload contains only a checksum, never PC map bytes")
+	_check(OnlineMatch.quest_payload(entry, bytes).get("map") == bytes, "Quest custom maps retain their transfer path")
 	_check(p.get("sha256") == OnlineMatch.sha256(bytes) and p.get("map") == bytes and not p.has("rfm"), "the payload carries the bytes and their SHA-256, not the object")
 	var got := OnlineMatch.entry_from(p)
 	_check(got.get("id") == entry["id"] and got.get("level") == -1 and got.get("rfm") is RfmMap and (got["rfm"] as RfmMap).map_name == "Test Island",
@@ -36,6 +47,7 @@ func _initialize() -> void:
 	_check(OnlineMatch.entry_from(broken).is_empty(), "bytes that don't match their checksum are refused")
 	var random_entry := {"id": "random:12", "name": "Random map 12", "playerMode": "2player", "level": 0}
 	var island := MapGenerator.generate(12, 2)
+	_check(OnlineMatch.quest_payload(random_entry, island.to_bytes()).get("map") == island.to_bytes(), "Quest generated maps transfer their tiles")
 	var r := OnlineMatch.entry_from(OnlineMatch.payload(random_entry, island.to_bytes()))
 	_check(r.get("id") == "random:12" and r.get("rfm") is RfmMap and (r["rfm"] as RfmMap).tiles == island.tiles,
 		"a random map arrives tile for tile, under its seed's id")

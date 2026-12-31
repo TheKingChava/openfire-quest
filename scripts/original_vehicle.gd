@@ -123,7 +123,8 @@ func _sync_shadow(v: Vehicle, fold: int) -> void:
 	_shadow.visible = not v.on_lift() and not v.drowned
 	_shadow.mesh = OriginalArt.vehicle_shadow(kind, fold)
 	var aside := OriginalArt.shadow_offset(kind) * Models.VEHICLE_SCALE
-	_shadow.transform = Transform3D(Basis(Vector3.UP, v.rotation.y).scaled(Vector3.ONE * Models.VEHICLE_SCALE), Vector3(v.position.x + aside.x, 0.0, v.position.z + aside.z))
+	OriginalSprites.place_shadow(_shadow, v.get_parent_node_3d(),
+		Transform3D(Basis(Vector3.UP, v.rotation.y).scaled(Vector3.ONE * Models.VEHICLE_SCALE), Vector3(v.position.x + aside.x, 0.0, v.position.z + aside.z)))
 	for i in _shadow_blades.size():
 		_shadow_blades[i].visible = not v.is_destroyed()
 		_shadow_blades[i].rotation.y = v.rotor_angle() - PI * i * v.rotor_unfold

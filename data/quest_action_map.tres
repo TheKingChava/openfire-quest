@@ -1,0 +1,128 @@
+[gd_resource type="OpenXRActionMap" format=3]
+
+[sub_resource type="OpenXRAction" id="drive"]
+resource_name = "drive"
+localized_name = "Drive"
+action_type = 2
+toplevel_paths = PackedStringArray("/user/hand/left")
+
+[sub_resource type="OpenXRAction" id="aim"]
+resource_name = "aim"
+localized_name = "Aim"
+action_type = 2
+toplevel_paths = PackedStringArray("/user/hand/right")
+
+[sub_resource type="OpenXRAction" id="primary"]
+resource_name = "primary"
+localized_name = "Primary fire"
+toplevel_paths = PackedStringArray("/user/hand/right")
+
+[sub_resource type="OpenXRAction" id="secondary"]
+resource_name = "secondary"
+localized_name = "Secondary fire"
+toplevel_paths = PackedStringArray("/user/hand/left")
+
+[sub_resource type="OpenXRAction" id="tertiary"]
+resource_name = "tertiary"
+localized_name = "Third action"
+action_type = 0
+toplevel_paths = PackedStringArray("/user/hand/left", "/user/hand/right")
+
+[sub_resource type="OpenXRAction" id="pause"]
+resource_name = "pause"
+localized_name = "Pause"
+action_type = 0
+toplevel_paths = PackedStringArray("/user/hand/left")
+
+[sub_resource type="OpenXRAction" id="back"]
+resource_name = "back"
+localized_name = "Back"
+action_type = 0
+toplevel_paths = PackedStringArray("/user/hand/left", "/user/hand/right")
+
+[sub_resource type="OpenXRAction" id="view_mode"]
+resource_name = "view_mode"
+localized_name = "Tabletop or third-person"
+action_type = 0
+toplevel_paths = PackedStringArray("/user/hand/right")
+
+[sub_resource type="OpenXRAction" id="table_grip"]
+resource_name = "table_grip"
+localized_name = "Move and resize tabletop"
+toplevel_paths = PackedStringArray("/user/hand/left", "/user/hand/right")
+
+[sub_resource type="OpenXRAction" id="aim_pose"]
+resource_name = "aim_pose"
+localized_name = "Controller aim pose"
+action_type = 3
+toplevel_paths = PackedStringArray("/user/hand/left", "/user/hand/right")
+
+[sub_resource type="OpenXRActionSet" id="vehicle_controls"]
+resource_name = "vehicle_controls"
+localized_name = "Vehicle controls"
+priority = 0
+actions = [SubResource("drive"), SubResource("aim"), SubResource("primary"), SubResource("secondary"), SubResource("tertiary"), SubResource("pause"), SubResource("back"), SubResource("view_mode"), SubResource("table_grip"), SubResource("aim_pose")]
+
+[sub_resource type="OpenXRIPBinding" id="drive_binding"]
+action = SubResource("drive")
+binding_path = "/user/hand/left/input/thumbstick"
+
+[sub_resource type="OpenXRIPBinding" id="aim_binding"]
+action = SubResource("aim")
+binding_path = "/user/hand/right/input/thumbstick"
+
+[sub_resource type="OpenXRIPBinding" id="primary_binding"]
+action = SubResource("primary")
+binding_path = "/user/hand/right/input/trigger/value"
+
+[sub_resource type="OpenXRIPBinding" id="secondary_binding"]
+action = SubResource("secondary")
+binding_path = "/user/hand/left/input/trigger/value"
+
+[sub_resource type="OpenXRIPBinding" id="tertiary_left"]
+action = SubResource("tertiary")
+binding_path = "/user/hand/left/input/y/click"
+
+[sub_resource type="OpenXRIPBinding" id="tertiary_right"]
+action = SubResource("tertiary")
+binding_path = "/user/hand/right/input/b/click"
+
+[sub_resource type="OpenXRIPBinding" id="pause_binding"]
+action = SubResource("pause")
+binding_path = "/user/hand/left/input/thumbstick/click"
+
+[sub_resource type="OpenXRIPBinding" id="view_binding"]
+action = SubResource("view_mode")
+binding_path = "/user/hand/right/input/thumbstick/click"
+
+[sub_resource type="OpenXRIPBinding" id="back_left"]
+action = SubResource("back")
+binding_path = "/user/hand/left/input/x/click"
+
+[sub_resource type="OpenXRIPBinding" id="back_right"]
+action = SubResource("back")
+binding_path = "/user/hand/right/input/a/click"
+
+[sub_resource type="OpenXRIPBinding" id="table_grip_binding"]
+action = SubResource("table_grip")
+binding_path = "/user/hand/right/input/squeeze/value"
+
+[sub_resource type="OpenXRIPBinding" id="table_grip_left"]
+action = SubResource("table_grip")
+binding_path = "/user/hand/left/input/squeeze/value"
+
+[sub_resource type="OpenXRIPBinding" id="aim_pose_left"]
+action = SubResource("aim_pose")
+binding_path = "/user/hand/left/input/aim/pose"
+
+[sub_resource type="OpenXRIPBinding" id="aim_pose_right"]
+action = SubResource("aim_pose")
+binding_path = "/user/hand/right/input/aim/pose"
+
+[sub_resource type="OpenXRInteractionProfile" id="touch_controller"]
+interaction_profile_path = "/interaction_profiles/oculus/touch_controller"
+bindings = [SubResource("drive_binding"), SubResource("aim_binding"), SubResource("primary_binding"), SubResource("secondary_binding"), SubResource("tertiary_left"), SubResource("tertiary_right"), SubResource("pause_binding"), SubResource("view_binding"), SubResource("back_left"), SubResource("back_right"), SubResource("table_grip_binding"), SubResource("table_grip_left"), SubResource("aim_pose_left"), SubResource("aim_pose_right")]
+
+[resource]
+action_sets = [SubResource("vehicle_controls")]
+interaction_profiles = [SubResource("touch_controller")]

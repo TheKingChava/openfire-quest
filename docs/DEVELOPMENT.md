@@ -1,7 +1,32 @@
 # Working on Open Fire
 
 Notes for anyone changing the game: how it is put together, where the original's files come from, the command-line
-switches, the tests and the art tools. Everything is GDScript in Godot 4.8; there are no plugins or add-ons to install.
+switches, the tests and the art tools. Everything is GDScript in Godot 4.8. Quest builds additionally need the
+OpenXR Vendors plugin described in the README.
+
+Quest startup uses `QuestSetup` when no complete imported copy exists. Godot 4.8's native Android file picker returns
+a storage-access-framework URI; `FileAccess` streams it to a private ZIP before `DiscReader` opens it. `OriginalImport`
+targets a staging directory, and every advertised map is validated before the ready marker and atomic activation.
+Failure/cancellation leaves existing data untouched. `quest_setup_test.gd` exercises this exact worker path; set
+`RF_DISC` to the player's own PC ZIP to test real data locally, never commit it.
+
+`QuestTabletop` waits for a valid adjusted head-tracker pose at each round, then centres the playable islands ahead
+of the headset, separately from the full 512-unit map bounds used for its far dock. Grips carry that dock with the map.
+Placement logs record raw/adjusted poses, the XR reference and origin, camera/game transforms and the playable
+centre's forward/right offsets at placement and the following camera frame. Check these on hardware; synthetic
+tracking does not establish worn-headset alignment. Returning from chase refreshes the table and selector immediately
+from a valid pose, without needing a grip. Third-person moves `XROrigin3D`, not the tracked camera,
+subtracting the captured head yaw for seated forward alignment. Chase input is forward/reverse plus continuous
+steering; tabletop input remains viewer-relative. Original trees and soldiers face the local view in both modes, not their
+shadows. Quest batches the trees' solid surfaces as individual MultiMesh instances so each keeps its own pivot.
+Use the head pose's validity/confidence for placement, not interface-wide `get_tracking_status()`: Godot 4.8 revision
+`6b1d9928d` returns an uninitialized, never-updated `OpenXRInterface::tracking_state` there.
+Exploration is a reveal mask without cloud geometry. Original top-level shadows must transform their game-local
+placement through their parent before rendering, and all Original effects use tabletop bounds in their shaders.
+Quest networking authenticates with `OnlineMatch.QUEST_PROTOCOL` and sends only checksums for shipped PC maps.
+The joining player's `_client_frame` must read Quest controls before desktop bindings; the normal host input queue
+and prediction then use the same sanitized inputs. The marker is not device attestation. LAN works with ENet;
+internet codes additionally need the Android arm64 webrtc-native extension described below.
 
 ## Getting started
 
@@ -11,10 +36,23 @@ Open the repository folder in Godot 4.8 or later and press F5, or from a termina
 /Applications/Godot.app/Contents/MacOS/Godot --path .
 ```
 
-Online play by code needs Godot's webrtc-native extension: run `tools/fetch-webrtc.sh` once. It puts version 1.2.2 in
-`addons/webrtc_native/` (gitignored), checked against its SHA-256. The first import that finds it crashes Godot 4.8's
-editor on exit, after the import is done; the next start is fine. Without it the game runs, but the field radio can't
-make a code.
+Online play by code needs Godot's public webrtc-native extension: run `python tools/fetch-webrtc.py` (Python 3.11+)
+or `tools/fetch-webrtc.sh` once. Both fetch the pinned 1.2.2-stable release into `addons/webrtc_native/` (gitignored)
+and verify its SHA-256. The release includes Android arm64 debug and release libraries and their GDExtension mappings;
+keep the addon present when importing and exporting the Quest APK. The Python installer refuses to overwrite an existing
+addon. On some setups the first import that finds the extension crashes Godot 4.8's editor on exit, after the import is
+done; the next start is fine. Without the extension the game runs, but the field radio can't make a code.
+The Android export must also request `android.permission.INTERNET` (`permissions/internet=true` in the Android export
+preset); the previously installed Quest APK did not request it. Re-exporting the addon alone is not enough.
+For a synthetic two-process connectivity check, run
+`Godot --headless --path . -s tests/internet_peer_test.gd -- host MODE`, then start a second process with
+`Godot --headless --path . -s tests/internet_peer_test.gd -- join CODE MODE` using the printed code. Both should print
+`TEST_OK`. Modes `direct`, `relay`, `private`, and `public` filter signaled candidates to direct, relay, private host,
+and server-reflexive respectively. Native webrtc 1.2.2 does not support `iceTransportPolicy`; filtering signaling is
+not proof of the selected pair because ICE can discover peer-reflexive candidates. Separately,
+`python tests/turn_relay_test.py` obtains ephemeral credentials from the configured public service and exchanges
+synthetic UDP payloads between two TURN allocations. It prints no credentials or IP addresses. These same-machine
+checks do not prove Quest or separate-network connectivity. Neither test sends game assets.
 
 The game needs the original's files to run a match (see the README). The launcher imports them once from your copy
 into `original/` in the data folder, and headless runs and the tests read the same imported copy. A developer can
@@ -332,7 +370,11 @@ more than a player: every mine on the map, the enemy vehicle's health, and which
 
 Online, a host gets a code from the field radio (`Rendezvous`, `RENDEZVOUS_SERVER`, the godot-rendezvous Worker on
 Cloudflare) and the other player joins with it; the two link over WebRTC, directly or through Cloudflare's TURN
-relay. Without the field radio (no internet, `--no-radio`, or a copy without the WebRTC library) the host opens UDP
+relay. This requires the externally operated Worker and, when needed, usable TURN credentials and relay service.
+Native WebRTC uses UDP for TURN; restrictive networks or an unavailable service can prevent a connection. A LAN
+discovery broadcast is local-network only; a code can connect different networks, but it does not guarantee a relay.
+Quest matches still require compatible Quest builds on both headsets, and each player must supply their own game files.
+Without the field radio (no internet, `--no-radio`, or a copy without the WebRTC library) the host opens UDP
 port 24680 and the other joins by address over ENet, as before codes. A host also announces its game on the network
 (`LanBeacon`, UDP broadcast on port 24681: name, map, and its code or port), and the Join screen lists what it hears.
 Once the match starts the room closes and the announcing stops; the link stays. The host runs the match; the joining
@@ -415,7 +457,7 @@ tests never touch your progress. `collision_test.gd` shares its maps among one G
 
 About half the tests run without the original's files: `aa`, `achievements`, `bunker_rise`, `credits`, `disc_reader`,
 `depot` (its refilling; the shipped maps' pads need the files), `guest_prediction`, `hit_points`, `intro`, `jeep_float`, `launcher`, `map_generator`, `online_board`, `original_import`,
-`original_art` (only that other files are turned down), `original_pool` (only its pane and dice), `original_camera`, `random_options`, `scenery`, `sound_mix`, `stm_film`, `team_palette`, `title`, `troop`, `volume` and `wall_record`. The rest play the original's maps, sounds
+`original_art` (only that other files are turned down), `original_pool` (only its pane and dice), `original_camera`, `quest_tabletop`, `random_options`, `scenery`, `sound_mix`, `stm_film`, `team_palette`, `title`, `troop`, `volume` and `wall_record`. The rest play the original's maps, sounds
 or music: without an imported copy or `media/` they
 print `SKIP` and exit 0 (`tests/needs_original.gd`). A new test that needs those files should start the same way.
 
@@ -447,6 +489,11 @@ touches gameplay.
 | `wall_record_test.gd`     | a fallen wall, gate or berry or stone planter, and a gun tower at each stage, breaks the walls' ends beside it and blows the gate it held, 40 ticks later (a run of gates falls one every 40); run over, a planter does neither; a guest told of the stage changes late ends with the host's map |
 | `hit_points_test.gd`      | each building takes the original's number of hits from each weapon; one pool for houses, hospitals and outposts, a fresh one for the flag house's and gun towers' damaged stage; troops only at 1 point left |
 | `map_generator_test.gd`   | random maps: same seed same map, every shape and size, mirrored piece for piece, a road from bunker to bunker, depot pads open |
+| `quest_tabletop_test.gd` | Quest Touch bindings through seat input and tank movement, edge-to-edge map-scaled docking, tracked spawn/recenter, reveal without clouds, third-person/free head look, real Original helicopter shadow placement, pause/configure and transfer detection |
+| `quest_billboard_test.gd` | Windowed OpenGL render of actual PC pine art from front and side; requires `OPENFIRE_TEST_MEDIA` pointing at a private import |
+| `quest_setup_test.gd` | First-run ZIP staging/activation, relaunch reuse, cancellation and malformed-map failure preserving existing files; optional real PC ZIP via `RF_DISC` |
+| `quest_network_test.gd` | Quest-compatible ENet authentication and bound XR tracker input through guest prediction, real RPCs and the host's tank; online pause/settings remain accessible |
+| `quest_replication_peer.gd` | Two separate OS processes using normal Main host/join: both XR movement paths, independent table transforms/convergence, vehicle picks, combat/damage/destruction, flags/capture/results and disconnect/rejoin; repeat with `--net-lag=75,25,2` |
 | `team_palette_test.gd`    | team colour picks change models, radar and UI together; a clash swaps; bad input defaults                  |
 | `credits_test.gd`         | the Credits screen shows the menu font, the Godot Engine licence and Open Fire's GPL notice                |
 | `title_test.gd`           | the title backdrop is our own saved map (`TITLE_MAP`): turrets on, holding fire, squad in view             |

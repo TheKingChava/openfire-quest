@@ -216,6 +216,17 @@ func cell_center(col: int, row: int) -> Vector2:
 	return Vector2((col + 0.5) * TILE - HALF, HALF - (row + 0.5) * TILE)
 
 
+## The tiles that hold the islands: every one that isn't water (the whole map when there are none).
+func land_rect() -> Rect2i:
+	var land := Rect2i()
+	for row in ROWS:
+		for col in COLS:
+			if str(tile_info(col, row).get("terrain", "")) != "water":
+				var cell := Rect2i(col, row, 1, 1)
+				land = cell if land.size == Vector2i.ZERO else land.merge(cell)
+	return land if land.size != Vector2i.ZERO else Rect2i(0, 0, COLS, ROWS)
+
+
 ## Vehicles may go a little way out into the open sea round the map (where the submarine lives).
 const OFF_MAP_MARGIN := 40.0
 

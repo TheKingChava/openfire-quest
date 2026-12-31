@@ -16,16 +16,22 @@ uniform sampler2D depth_tex : hint_depth_texture, filter_nearest;
 // Bunker lift shafts cut through the sea level: world (min x, min z, max x, max z) of each opening.
 uniform vec4 holes[8];
 uniform int hole_count = 0;
+// One opaque, still, unmarked deep colour (the tabletop's ocean).
+uniform bool solid = false;
+// World to game space: identity, except for the tabletop, which is moved and scaled into the room.
+global uniform mat4 tabletop_inverse;
 
 varying vec3 world_pos;
 
 void vertex() {
-	vec3 w = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	vec3 w = (tabletop_inverse * MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	world_pos = w;
 	float h = sin(w.x * 0.33 + TIME * 1.1) * 0.5
 		+ cos(w.z * 0.29 + TIME * 0.9) * 0.5
 		+ sin((w.x + w.z) * 0.61 + TIME * 1.7) * 0.3;
-	VERTEX.y += h * wave_height;
+	if (!solid) {
+		VERTEX.y += h * wave_height;
+	}
 }
 
 // View-space depth of whatever the depth buffer holds at screen point `uv`: the floor under the water, or anything
@@ -69,4 +75,10 @@ void fragment() {
 	ALPHA = mix(col.a, foam_color.a, foam);
 	ROUGHNESS = 0.12;
 	SPECULAR = 0.6;
+	if (solid) {
+		ALBEDO = deep_color.rgb;
+		ALPHA = 1.0;
+		ROUGHNESS = 1.0;
+		SPECULAR = 0.0;
+	}
 }

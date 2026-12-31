@@ -74,6 +74,7 @@ var _art_unread := false
 var _maps: Array = []
 var _args := {}
 var _game: Game
+var _quest_tabletop: QuestTabletop
 var _ui := CanvasLayer.new()
 var _screen: Control
 var _backdrop: Node3D
@@ -142,6 +143,26 @@ func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
 		var parts := a.trim_prefix("--").split("=", true, 1)
 		_args[parts[0]] = parts[1] if parts.size() > 1 else "true"
+	if OS.has_feature("quest"):
+		var tabletop := QuestTabletop.new()
+		tabletop.name = "QuestTabletop"
+		add_child(tabletop)
+		if tabletop.initialize(get_viewport()):
+			_quest_tabletop = tabletop
+		else:
+			tabletop.queue_free()
+	if _quest_tabletop:
+		Fx.lights = false
+		if not QuestSetup.has_data():
+			var setup := QuestSetup.new()
+			add_child(setup)
+			await setup.completed
+			setup.queue_free()
+		if not bool(Progress.setting("quest_original_default", false)):
+			Progress.set_setting(OriginalArt.SETTING, OriginalArt.ORIGINAL)
+			Progress.set_setting("quest_original_default", true)
+		Audio.tabletop = true
+		Audio.warm_up()  # no title screen here to read the sounds behind
 	if _args.has("prepare"):
 		_ui.free()  # never shown: no window, no game
 		get_tree().quit(Prepare.run(_args.get("game", "")))
@@ -163,7 +184,7 @@ func _ready() -> void:
 	var sm := multiplayer as SceneMultiplayer
 	sm.auth_callback = _on_auth
 	sm.auth_timeout = AUTH_SEC
-	sm.peer_authenticating.connect(func(id: int) -> void: sm.send_auth(id, OnlineMatch.hello()))
+	sm.peer_authenticating.connect(func(id: int) -> void: sm.send_auth(id, OnlineMatch.hello(_quest_tabletop != null)))
 	sm.peer_authentication_failed.connect(_on_auth_failed)
 	multiplayer.connected_to_server.connect(func() -> void: _set_status("Connected. Waiting for the host to start…", Kit.GREEN_OK))
 	multiplayer.connection_failed.connect(func() -> void: _set_status("Could not connect.", LAMP_RED); _close_peer())
@@ -171,7 +192,7 @@ func _ready() -> void:
 
 	Progress.unlock_all = _args.has("unlock-all") or (OS.is_debug_build() and bool(Progress.setting("unlock_all", false)))
 	var mode_arg: String = _args.get("mode", "solo" if _args.has("map") else "")
-	if _wants_launcher(mode_arg):
+	if _quest_tabletop == null and _wants_launcher(mode_arg):
 		_show_launcher()
 		if _args.has("shot"):
 			_screenshot_later()
@@ -190,7 +211,7 @@ func _ready() -> void:
 		Daylight.held = float(_args["time"]) if _args.has("time") else -1.0
 		Daylight.day_seconds = float(_args.get("day-length", Daylight.DAY_SECONDS))
 	# Saved screen settings (screenshot runs keep the default 1280×720 window).
-	if not _args.has("shot"):
+	if not _args.has("shot") and _quest_tabletop == null:
 		Display.apply(get_tree().root)
 	if _args.has("gallery"):
 		var g := Gallery.new()
@@ -361,6 +382,14 @@ func _open_configure() -> void:
 	if is_instance_valid(_game):
 		_open_settings_page()
 		return
+	if _quest_tabletop:  # one screen in the headset: a page, not a window
+		_settings_back = func() -> void:
+			_settings_back = Callable()
+			_settings_back_where = ""
+			_choose_map(Game.Mode.SOLO)
+		_settings_back_where = "to the missions"
+		_show_settings()
+		return
 	if is_instance_valid(_config_window):
 		_config_window.grab_focus()
 		return
@@ -494,7 +523,8 @@ func _clear_screen() -> void:
 ## the title comes straight back. The CONFIGURE window has the wall only.
 func _menu_screen(camo: float = 0.0, flyover: bool = false) -> void:
 	var main_window := _ui_host == _ui
-	if main_window:
+	# No flyover in the headset: it would surround the player, sky and all, in place of the room.
+	if main_window and _quest_tabletop == null:
 		_ensure_backdrop()
 		_backdrop.visible = flyover
 	_clear_screen()
@@ -728,6 +758,9 @@ func _park_backdrop() -> void:
 ## bottom strip ("PRESS 'F2' TO BEGIN") turned into a steel sheet of plates: New game, Hall of fame, Map editor,
 ## Configure, Quit.
 func _show_title() -> void:
+	if _quest_tabletop:
+		_choose_map(Game.Mode.SOLO)  # in the headset the mission list is the front menu
+		return
 	_settings_back = Callable()
 	_front_menu(false)
 
@@ -735,6 +768,9 @@ func _show_title() -> void:
 ## New game, on the same strip over the flyover: Training (single player), Tournament (two players on one machine, or
 ## you against the computer) and Online.
 func _show_new_game() -> void:
+	if _quest_tabletop:
+		_show_title()
+		return
 	_front_menu(true)
 
 
@@ -1071,7 +1107,8 @@ func _choose_map(mode: int) -> void:
 		_level = levels[0]
 	_menu_screen()
 	var back := func() -> void: _setup_match(mode)
-	_screen.set_meta("back", back)  # Esc
+	if _quest_tabletop == null:
+		_screen.set_meta("back", back)  # Esc
 
 	# The tabs: ★ random, the levels (locked ones greyed), Add-ons.
 	var tabs := HBoxContainer.new()
@@ -1301,7 +1338,14 @@ func _choose_map(mode: int) -> void:
 	info.add_child(Kit.text(note, 14, Kit.TEXT_DIM))
 
 	var bar := _plate_bar()
-	_plate(bar, "Back", back, "Back · to the player selector")
+	if _quest_tabletop == null:
+		_plate(bar, "Back", back, "Back · to the player selector")
+	else:
+		_plate(bar, "Configure", _open_configure, "Configure · graphics, sound and controls")
+		if host:
+			_plate(bar, "Back", _show_online, "Back · online")
+		else:
+			_plate(bar, "Online", _show_online, "Online · host or join another Quest")
 	var go := _plate(bar, "Host game" if host else "Start", func() -> void:
 		if _selected.is_empty():
 			return
@@ -1649,9 +1693,9 @@ func _show_join() -> void:
 	radio.add_child(_steps)
 	var how: VBoxContainer = parts[1]
 	how.add_child(Kit.heading("How it links", 24))
-	how.add_child(Kit.text("The field radio finds the host by its code, then links your two computers directly. When a router won't let that through, the match goes via the relay instead: a little more delay, and it always works.", 16))
+	how.add_child(Kit.text("The field radio finds the host by its code, then links the players directly or, when available, through a relay. Some networks block both paths.", 16))
 	how.add_child(_gap(8))
-	how.add_child(Kit.text("No port forwarding needed. An address links the two computers on your own network, without the field radio.", 14, Kit.TEXT_DIM))
+	how.add_child(Kit.text("Codes usually need no port forwarding. An address can link players on the same network, or over the internet with suitable router and firewall settings.", 14, Kit.TEXT_DIM))
 	how.add_child(_gap(14))
 	how.add_child(MenuParts.caption("Your name", 16))
 	var name_edit := MenuParts.field(Progress.player_name(0), "Your name")
@@ -1836,11 +1880,14 @@ func _show_settings(section: String = "") -> void:
 	match _settings_section:
 		"controls":
 			_build_controls(v)
-			_plate(bar, "Defaults", func() -> void:
-				Bindings.reset()
-				_focus_after = "tab:0"
-				_show_settings("controls"), "Defaults · every key back as it came")
-			bar.set_hint("Click a key, then press the new one · Esc cancels")
+			if _quest_tabletop:
+				bar.set_hint("Touch controls · scroll for vehicle actions")
+			else:
+				_plate(bar, "Defaults", func() -> void:
+					Bindings.reset()
+					_focus_after = "tab:0"
+					_show_settings("controls"), "Defaults · every key back as it came")
+				bar.set_hint("Click a key, then press the new one · Esc cancels")
 		"screen":
 			_build_display(v)
 			bar.set_hint("Screen · F11 or Alt+Enter toggles fullscreen at any time")
@@ -1882,6 +1929,25 @@ const ACTION_NAMES := {
 
 ## Every action's key for player 1 and player 2 as keycaps; click one, then press the new key (Esc cancels).
 func _build_controls(v: VBoxContainer) -> void:
+	if _quest_tabletop:
+		var diagram := TextureRect.new()
+		diagram.name = "QuestControlsDiagram"
+		diagram.texture = preload("res://assets/quest_controls.png")
+		diagram.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		diagram.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		diagram.custom_minimum_size = Vector2(0, 470)
+		diagram.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		v.add_child(diagram)
+		var data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://data/quest_controls.json"))
+		for section: Dictionary in data["sections"]:
+			v.add_child(MenuParts.caption(section["title"], 20))
+			for row: Array in section["rows"]:
+				var item := MenuParts.table_row([MenuParts.line(row[0], 18), MenuParts.line(row[1], 18)], [1.0, 2.4], false, 3)
+				for label: Label in item.get_child(0).get_children():
+					label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+					label.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+				v.add_child(item)
+		return
 	var ratios := [1.9, 1.0, 1.6]
 	v.add_child(MenuParts.table_row(["Action", "Player 1", "Player 2 (tournament)"], ratios, true))
 	for action in Bindings.ACTIONS:
@@ -2128,6 +2194,9 @@ func _start(entry: Dictionary, mode: int) -> bool:
 	_use_look()
 	_game = Game.new()
 	_game.name = "Game"
+	if _quest_tabletop:
+		_game.quest_controls = _quest_tabletop
+		_quest_tabletop.place_game(_game)
 	if _args.has("net-lag"):
 		var lag: PackedStringArray = _args["net-lag"].split(",")
 		Game.net_lag_ms = float(lag[0])
@@ -2159,6 +2228,8 @@ func _start(entry: Dictionary, mode: int) -> bool:
 		_back_to_menu("Could not load the map %s." % entry.get("name", entry.get("id", "")))
 		return false
 	_match_load_ms = Time.get_ticks_msec() - load_from
+	if _quest_tabletop:
+		_quest_tabletop.warm_up()
 	RecompAchievements.now_playing(_now_playing(entry, mode))
 	_game.exit_to_menu.connect(func() -> void: _back_to_menu(""))
 	_game.continue_requested.connect(func() -> void: _continue_after(entry, mode))
@@ -2287,13 +2358,13 @@ func _continue_after(entry: Dictionary, mode: int) -> void:
 	if str(entry["id"]).begins_with(CUSTOM_PREFIX):
 		_selected = entry
 		_level = CUSTOM_LEVEL
-		_choose_map.call_deferred(mode)
+		_next_match(mode)
 		return
 	if str(entry["id"]).begins_with(RANDOM_PREFIX):
 		# After a random map, Continue offers a new one.
 		_random_seed = _new_random_seed()
 		_level = RANDOM_LEVEL
-		_choose_map.call_deferred(mode)
+		_next_match(mode)
 		return
 	var player_mode := "1player" if mode == Game.Mode.SOLO else "2player"
 	var levels := _levels_of(player_mode)
@@ -2317,6 +2388,10 @@ func _continue_after(entry: Dictionary, mode: int) -> void:
 		next = entry
 	_selected = next
 	_level = int(next["level"])
+	_next_match(mode)
+
+
+func _next_match(mode: int) -> void:
 	_choose_map.call_deferred(mode)
 
 
@@ -2514,7 +2589,7 @@ func _join(address: String) -> void:
 ## Godot's authentication step: the other computer's `OnlineMatch.hello`. The same version goes on to the match;
 ## another is turned away with why, on both computers (each makes the same check).
 func _on_auth(id: int, data: PackedByteArray) -> void:
-	var why := OnlineMatch.check(data)
+	var why := OnlineMatch.check(data, _quest_tabletop != null)
 	if why == "":
 		(multiplayer as SceneMultiplayer).complete_auth(id)
 		return
@@ -2558,7 +2633,9 @@ func _map_bytes(entry: Dictionary) -> PackedByteArray:
 func _on_peer_connected(id: int) -> void:
 	if not multiplayer.is_server() or _pending_map.is_empty():
 		return
-	rpc_id(id, "net_begin", OnlineMatch.payload(_pending_map, _map_bytes(_pending_map)), Progress.player_name(0), TeamPalette.saved(), FollowCamera.style_wanted())
+	var bytes := _map_bytes(_pending_map)
+	var payload := OnlineMatch.quest_payload(_pending_map, bytes) if _quest_tabletop else OnlineMatch.payload(_pending_map, bytes)
+	rpc_id(id, "net_begin", payload, Progress.player_name(0), TeamPalette.saved(), FollowCamera.style_wanted())
 	_stop_radio()
 	_start(_pending_map, Game.Mode.HOST)
 	_pending_map = {}
@@ -2581,6 +2658,9 @@ func net_begin(info: Dictionary, host_name: String = "", colors: Array = [], cam
 	if entry.is_empty():
 		# Never fall back to another map: the two players would be on different fields.
 		_back_to_menu("The host's map (%s) didn't come through whole." % info.get("name", info.get("id", "")))
+		return
+	if info.has("local_map_sha256") and OnlineMatch.sha256(_map_bytes(entry)) != str(info["local_map_sha256"]):
+		_back_to_menu("This match requires the same PC map imported on both Quests. No game files are transferred.")
 		return
 	if int(info.get("level", 0)) == CUSTOM_LEVEL and info.has("map"):
 		OnlineMatch.keep(info["map"], str(entry["name"]), host_name, MapEditor.user_dir())

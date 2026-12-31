@@ -73,6 +73,8 @@ var step := ""
 var counts := {}
 var error := ""
 var cancelled := false
+## A setup screen may import to a staging folder before activating the player's copy.
+var target_dir := ""
 var _reader: DiscReader
 var _source := ""
 var _mutex := Mutex.new()
@@ -118,19 +120,32 @@ func _report(s: float, text: String = "") -> void:
 
 ## Does the work; true when the new copy is in place. Safe to call from a thread.
 func run() -> bool:
-	var final_dir := GamePaths.original_dir()
+	var final_dir := target_dir if target_dir != "" else GamePaths.original_dir()
 	var work := final_dir + ".importing"
 	_remove_tree(work)
-	DirAccess.make_dir_recursive_absolute(work)
-	var ok := _import_into(work)
+	if DirAccess.make_dir_recursive_absolute(work) != OK:
+		error = "Couldn't create the import folder."
+		return false
+	var ok := _import_into(work) and error == ""
 	if ok and not cancelled:
 		var old := final_dir + ".old"
+		if DirAccess.dir_exists_absolute(old) and not DirAccess.dir_exists_absolute(final_dir):
+			if DirAccess.rename_absolute(old, final_dir) != OK:
+				error = "Couldn't recover the previous import, which is still safe in " + old + "."
+				_remove_tree(work)
+				return false
 		_remove_tree(old)
 		if DirAccess.dir_exists_absolute(final_dir):
-			DirAccess.rename_absolute(final_dir, old)
+			if DirAccess.rename_absolute(final_dir, old) != OK:
+				error = "Couldn't preserve the previous import."
+				_remove_tree(work)
+				return false
 		if DirAccess.rename_absolute(work, final_dir) != OK:
 			error = "Couldn't move the files into place."
-			DirAccess.rename_absolute(old, final_dir)
+			_remove_tree(work)
+			if DirAccess.dir_exists_absolute(old) and DirAccess.rename_absolute(old, final_dir) != OK:
+				error += " The previous copy is still safe in " + old + "."
+				return false
 			ok = false
 		_remove_tree(old)
 	else:
@@ -152,8 +167,12 @@ func _import_into(dir: String) -> bool:
 		if cancelled:
 			return false
 		_report(0.05 * maps / map_files.size(), "Maps")
-		if _write(dir.path_join("maps").path_join(p.trim_prefix("WORLDS/").to_lower()), _reader.read(p)):
-			maps += 1
+		var bytes := _reader.read(p)
+		if not _write(dir.path_join("maps").path_join(p.trim_prefix("WORLDS/").to_lower()), bytes):
+			if error == "":
+				error = "Couldn't read map: " + p
+			return false
+		maps += 1
 	# Sound effects: SOUND/*.SDT are WAVs under another name.
 	var sounds := 0
 	var sdt := _reader.list("SOUND/", ".SDT")
@@ -161,8 +180,11 @@ func _import_into(dir: String) -> bool:
 		if cancelled:
 			return false
 		_report(0.05 + 0.05 * sounds / maxi(1, sdt.size()), "Sounds")
-		if _write(dir.path_join("sound/wav/%s.wav" % p.get_file().get_basename()), _reader.read(p)):
-			sounds += 1
+		if not _write(dir.path_join("sound/wav/%s.wav" % p.get_file().get_basename()), _reader.read(p)):
+			if error == "":
+				error = "Couldn't read sound: " + p
+			return false
+		sounds += 1
 	if _reader.has("SOUND/DRUMS.WAV"):
 		_write(dir.path_join("sound/wav/Drums.wav"), _reader.read("SOUND/DRUMS.WAV"))
 	# Music: cut from SCORE.WAV, compressed (QOA) and saved ready to play.
@@ -187,6 +209,9 @@ func _import_into(dir: String) -> bool:
 			films += 1
 	var icons := import_icons(_reader, dir)
 	counts = {"maps": maps, "sounds": sounds, "music": music, "films": films, "stills": stills, "icons": icons, "art": import_art(_reader, dir)}
+	if not counts["art"] and OriginalArt.fits(_reader.read(ArtCar.PATH), _reader.read("RFIRE.BIN")):
+		error = "Couldn't store the Original graphics."
+		return false
 	var m := {
 		"format": FORMAT, "source": _source, "label": _reader.label, "volume": _reader.volume,
 		"imported": int(Time.get_unix_time_from_system()),

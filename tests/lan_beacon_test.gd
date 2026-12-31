@@ -14,6 +14,14 @@ func _initialize() -> void:
 	_check(LanBeacon.parse(JSON.stringify({"game": "openfire", "version": "0.0.1"}).to_utf8_buffer(), "1.2.3.4").is_empty(), "nor another version's")
 	_check(LanBeacon.parse(("x".repeat(2000)).to_utf8_buffer(), "1.2.3.4").is_empty() and LanBeacon.parse("{".to_utf8_buffer(), "1.2.3.4").is_empty(),
 		"nor an oversized or broken one")
+	var quest := JSON.parse_string(good.get_string_from_utf8()) as Dictionary
+	quest["quest_protocol"] = OnlineMatch.QUEST_PROTOCOL
+	var quest_bytes := JSON.stringify(quest).to_utf8_buffer()
+	_check(not LanBeacon.parse(quest_bytes, "192.168.1.20", true).is_empty(), "Quest discovery lists a compatible Quest host")
+	_check(LanBeacon.parse(good, "192.168.1.20", true).is_empty() and LanBeacon.parse(quest_bytes, "192.168.1.20").is_empty(),
+		"discovery excludes desktop/Quest cross-play")
+	quest["quest_protocol"] = OnlineMatch.QUEST_PROTOCOL + 1
+	_check(LanBeacon.parse(JSON.stringify(quest).to_utf8_buffer(), "192.168.1.20", true).is_empty(), "discovery hides incompatible Quest protocols")
 	_run.call_deferred()
 
 

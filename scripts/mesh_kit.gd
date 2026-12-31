@@ -14,6 +14,7 @@ var snow_color := Color.WHITE
 const SNOW_CLEAR_BELOW := 0.15
 
 static var _material: StandardMaterial3D
+static var _quest_material: ShaderMaterial
 
 
 static func material() -> StandardMaterial3D:
@@ -24,6 +25,13 @@ static func material() -> StandardMaterial3D:
 		_material.roughness = 0.92
 		_material.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
 	return _material
+
+
+static func quest_material() -> ShaderMaterial:
+	if _quest_material == null:
+		_quest_material = ShaderMaterial.new()
+		_quest_material.shader = preload("res://shaders/quest_model.gdshader")
+	return _quest_material
 
 
 func _init() -> void:

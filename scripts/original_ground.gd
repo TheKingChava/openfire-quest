@@ -26,12 +26,16 @@ static func material() -> ShaderMaterial:
 	return mat
 
 
-func build(world: MapWorld) -> void:
+## `cut` is the tabletop's sea (world x, z), empty on a screen.
+func build(world: MapWorld, cut := Rect2()) -> void:
 	_world = world
 	name = "OriginalGround"
 	var plane := PlaneMesh.new()
 	plane.size = Vector2(SIZE, SIZE)
 	var mat := material()
+	if cut.has_area():
+		mat.set_shader_parameter("area", Vector4(cut.position.x, cut.position.y, cut.end.x, cut.end.y))
+		mat.set_shader_parameter("solid_sea", true)
 	plane.material = mat
 	mesh = plane
 	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
