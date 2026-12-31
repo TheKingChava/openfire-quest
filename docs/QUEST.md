@@ -111,6 +111,10 @@ Controller models: [WebXR Input Profiles](../assets/quest_controls_license.txt),
 
 To play against the computer, choose **Vs computer** on the mission screen, select its skill and a two-player map,
 then choose **Start**. Choose **Training** to return to solo maps. Your units reveal the map as you explore.
+The computer has its own persistent exploration, with 50% wider sight: 12 tiles around its home and ground vehicles,
+16.5 around its helicopter. It scouts unexplored ground and searches discovered flag buildings; it cannot target
+your vehicle or flag on ground it has not explored. Your sight range is unchanged.
+Its ground vehicles keep to the centre of narrow water crossings and avoid reversing into deep water during stuck recovery.
 Choose a ceasefire of **Off**, **1**, **3**, **5**, or **10 minutes**; a headset countdown shows when you can damage
 the enemy.
 Capture the enemy flag to mark a campaign map complete and unlock later levels. Winning by eliminating the enemy

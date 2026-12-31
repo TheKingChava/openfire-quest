@@ -13,12 +13,12 @@
 ##
 ## It plays through the same controls a person does: each physics frame `drive` returns the input dictionary
 ## (`throttle`, `steer`, `turret`, `primary`, …) the seat's vehicle runs on, and `pool_pick` chooses a bay. It sees
-## everything (the radar shows both vehicles in two-player games anyway); difficulty changes aim and reactions, and on
+## everything outside Quest; on Quest it explores independently with 50% more sight than the player. Difficulty changes aim and reactions, and on
 ## easy it goes straight at a base: no use of a tank's gun outranging a turret's, no clearing of the way there.
 class_name AiPlayer
 extends RefCounted
 
-enum Goal { GUARD, HUNT, HOME, RAID, FLAG, MINE, EXPOSE, HIDE, SUPPLY }
+enum Goal { GUARD, HUNT, HOME, RAID, FLAG, MINE, EXPOSE, HIDE, SUPPLY, SCOUT }
 
 ## Path cost of a cell that must be shot away first (walls, enemy buildings, palms).
 const BREACH := 10.0
@@ -116,6 +116,7 @@ const LURE_DETOUR := 12.0
 const LURE_TRIES := 6
 ## Motor pool preference (the jeep stays in reserve for flag runs; used only when nothing else is left).
 const POOL_WEIGHTS := {"tank": 4.0, "helicopter": 3.0, "asv": 2.0}
+const QUEST_SIGHT_SCALE := 1.5
 
 var game: Game
 var seat: Game.Seat
@@ -213,6 +214,7 @@ var _back_out := Vector2.INF
 ## shot open to find it, and whether it has been put there.
 var _hideout := Vector2.INF
 var _hideout_planned := false
+var _hideout_retry_at := 0.0
 var _expose := Vector2i(-1, -1)
 var _flag_moved := false
 ## Bush cell → runs at it that failed to crush it; after two the bush counts as solid and we go round.
@@ -222,6 +224,8 @@ var _grids_truce := false
 ## The controls sent last frame (tests and debugging).
 var last_input := {}
 var _pulse := false
+var _quest_explored := PackedByteArray()
+var _quest_reveal_centres := {}
 
 
 func _init(p_game: Game, p_seat: Game.Seat, p_difficulty: int = 1) -> void:
@@ -232,12 +236,15 @@ func _init(p_game: Game, p_seat: Game.Seat, p_difficulty: int = 1) -> void:
 	world.cell_changed.connect(_on_cell_changed)
 	_danger.resize(MapWorld.COLS * MapWorld.ROWS)
 	_mine_danger.resize(MapWorld.COLS * MapWorld.ROWS)
+	if _quest_fog_enabled():
+		_ensure_quest_exploration()
 	_centre_water.resize(MapWorld.COLS * MapWorld.ROWS)
 	_centre_water.fill(UNKNOWN)
 	_deep_count.resize(MapWorld.COLS * MapWorld.ROWS)
 	_deep_count.fill(UNKNOWN)
-	for cell in world.turrets:
-		_stamp_danger(cell, 1)
+	if not _quest_fog_enabled():
+		for cell in world.turrets:
+			_stamp_danger(cell, 1)
 
 
 # ── motor pool ────────────────────────────────────────────────────────────────
@@ -278,7 +285,8 @@ func pool_pick(dt: float) -> int:
 				if seat.lives.get(k, 0) > 0:
 					return Game.KINDS.find(k)
 		var mines_laid := Projectiles.ASV_MINES_PER_MATCH - int(game.projectiles.asv_mines_left[seat.team])
-		if seat.lives.get("asv", 0) > 0 and mines_laid < 10:
+		if seat.lives.get("asv", 0) > 0 and mines_laid < 10 \
+				and (not _quest_fog_enabled() or _enemy_pad_known()):
 			return Game.KINDS.find("asv")
 	# The enemy flag is out (or ours is lying about) and the way looks clear: that is a job for the jeep.
 	if seat.lives.get("jeep", 0) > 0 and (_jeep_run_safe(1 - seat.team) or _jeep_run_safe(seat.team)):
@@ -308,6 +316,9 @@ func pool_pick(dt: float) -> int:
 ## they could get at.
 func _nothing_to_do() -> bool:
 	if game.in_ceasefire():
+		return false
+	if _quest_fog_enabled() and (_scout_target(seat.pad, "tank") != Vector2.INF \
+			or _scout_target(seat.pad, "helicopter") != Vector2.INF):
 		return false
 	var enemy := _enemy()
 	if enemy:
@@ -344,6 +355,10 @@ func _pool_weights() -> Dictionary:
 		if target.x < 0:
 			target = _best_raid("helicopter", seat.pad)
 			_air_job = target.x >= 0
+	if _quest_fog_enabled() and not _air_job and target.x < 0 \
+			and _scout_target(seat.pad, "tank") == Vector2.INF \
+			and _scout_target(seat.pad, "helicopter") != Vector2.INF:
+		_air_job = true
 	if _air_job:
 		weights["helicopter"] = 100.0
 	elif target.x >= 0 and _guards_of(target).size() >= 3:
@@ -361,6 +376,10 @@ func drive(dt: float) -> Dictionary:
 		return {}
 	if v != _vehicle:
 		_new_vehicle(v)
+	_reveal_quest(Vector2(v.x, v.z), FogOfWar.HELI_SIGHT_RADIUS if v.kind == "helicopter" else FogOfWar.SIGHT_RADIUS)
+	if _target != null and not _knows_position(Vector2(_target.x, _target.z)):
+		_target = null
+		_seen = 0.0
 	_clock += dt
 	_pulse = not _pulse
 	_lay_cooldown -= dt
@@ -436,6 +455,7 @@ func _new_vehicle(v: Vehicle) -> void:
 	_mine_spots.clear()
 	_mine_plan.clear()
 	_mines_planned = false
+	_mine_retry_at = 0.0
 	_fresh_mine = Vector2.INF
 	_home_dir = Vector2.INF
 	_stuck_count = 0
@@ -464,8 +484,106 @@ func _new_vehicle(v: Vehicle) -> void:
 func _enemy() -> Vehicle:
 	for other in game.seats:
 		if other.team != seat.team and other.vehicle and not other.vehicle.is_destroyed() and other.state == Game.State.DRIVING:
-			return other.vehicle
+			var at := Vector2(other.vehicle.x, other.vehicle.z)
+			if _knows_position(at):
+				return other.vehicle
 	return null
+
+
+func _quest_fog_enabled() -> bool:
+	return game.quest_controls != null and game.mode == Game.Mode.VS_CPU
+
+
+func _knows_position(at: Vector2) -> bool:
+	if not _quest_fog_enabled():
+		return true
+	_ensure_quest_exploration()
+	var col := floori((at.x + MapWorld.HALF) / MapWorld.TILE)
+	var row := floori((MapWorld.HALF - at.y) / MapWorld.TILE)
+	return world.in_map(col, row) and _quest_explored[world.idx(col, row)] == 1
+
+
+func _reveal_quest(at: Vector2, radius: float) -> void:
+	if not _quest_fog_enabled():
+		return
+	_ensure_quest_exploration()
+	radius *= QUEST_SIGHT_SCALE
+	var extent := ceili(radius)
+	var centre := Vector2i(floori((at.x + MapWorld.HALF) / MapWorld.TILE), floori((MapWorld.HALF - at.y) / MapWorld.TILE))
+	if _quest_reveal_centres.get(radius) == centre:
+		return
+	_quest_reveal_centres[radius] = centre
+	var learned: Array[Vector2i] = []
+	var danger_changed: Array[Vector2i] = []
+	for row in range(maxi(0, centre.y - extent), mini(MapWorld.ROWS, centre.y + extent + 1)):
+		for col in range(maxi(0, centre.x - extent), mini(MapWorld.COLS, centre.x + extent + 1)):
+			if Vector2(col - centre.x, row - centre.y).length() > radius + 0.5:
+				continue
+			var cell := Vector2i(col, row)
+			var i := world.idx(col, row)
+			if _quest_explored[i] == 1:
+				continue
+			_quest_explored[i] = 1
+			learned.append(cell)
+			var owner := world.cell_owner(col, row)
+			if owner >= 0 and owner != seat.team and not _enemy_cells.has(cell):
+				_enemy_cells.append(cell)
+			if cell in world.turrets and owner >= 0 and owner != seat.team \
+					and world.cell_stage(col, row) == MapWorld.Stage.INTACT:
+				danger_changed.append_array(_stamp_danger(cell, 1))
+	if not learned.is_empty():
+		_turrets_known = false
+		if not _grids.is_empty():
+			learned.append_array(danger_changed)
+			_recost(learned)
+			_path.clear()
+			_path_goal = Vector2.INF
+			_repath = 0.0
+			_think = 0.0
+
+
+func _ensure_quest_exploration() -> void:
+	if not _quest_fog_enabled() or _quest_explored.size() == MapWorld.COLS * MapWorld.ROWS:
+		return
+	_quest_explored.resize(MapWorld.COLS * MapWorld.ROWS)
+	_quest_explored.fill(0)
+	_quest_reveal_centres.clear()
+	_reveal_quest(seat.pad, FogOfWar.HOME_RADIUS)
+
+
+func _scout_target(from: Vector2, kind := "") -> Vector2:
+	if not _quest_fog_enabled():
+		return Vector2.INF
+	_ensure_quest_exploration()
+	var scout_kind := kind if kind != "" else (_vehicle.kind if _vehicle else "tank")
+	var areas := PackedInt32Array()
+	var from_area := 0
+	if scout_kind != "helicopter":
+		areas = _area_map(scout_kind)
+		from_area = _area_at(areas, from)
+	var best := Vector2.INF
+	var best_distance := INF
+	for row in MapWorld.ROWS:
+		for col in MapWorld.COLS:
+			var i := world.idx(col, row)
+			if _quest_explored[i] == 1:
+				continue
+			var adjacent := false
+			for d in SIDES:
+				var seen := Vector2i(col, row) + d
+				if world.in_map(seen.x, seen.y) and _quest_explored[world.idx(seen.x, seen.y)] == 1:
+					adjacent = true
+					break
+			if not adjacent:
+				continue
+			if scout_kind != "helicopter" and (from_area <= 0 or areas[i] != from_area):
+				continue
+			var p := world.cell_center(col, row)
+			var distance := from.distance_squared_to(p)
+			if distance < best_distance:
+				best_distance = distance
+				best = p
+	return best
 
 
 func _here() -> Vector2:
@@ -498,11 +616,24 @@ func _winning_fight() -> bool:
 ## Where our side's flag sits (its building, or wherever it was dropped), the thing guards stay near.
 func _home_flag() -> Vector2:
 	var f: Dictionary = game.flags[seat.team]
-	return f["pos"] if f["state"] != "none" else seat.pad
+	if f["state"] != "none" and _knows_position(f["pos"]):
+		return f["pos"]
+	return seat.pad
 
 
 ## "locked": showing in its damaged house, which has to be destroyed before a jeep can take it.
 func _flag_state(team: int) -> String:
+	if _quest_fog_enabled():
+		var flag: Dictionary = game.flags[team]
+		if flag["state"] == "ground" and not _knows_position(flag["pos"]):
+			return "unknown"
+		if flag["state"] == "locked" and not _knows_position(world.cell_center(flag["building"].x, flag["building"].y)):
+			return "unknown"
+		if flag["state"] == "carried":
+			var slot: int = flag["carrier"]
+			var carrier: Vehicle = game.seats[slot].vehicle if slot >= 0 and slot < game.seats.size() else null
+			if carrier == null or not _knows_position(Vector2(carrier.x, carrier.z)):
+				return "unknown"
 	return "locked" if game.flag_locked(team) else str(game.flags[team]["state"])
 
 
@@ -524,6 +655,8 @@ func _jeep_run_safe(team: int) -> bool:
 ## reaches a place where we lost a jeep, so that fighters deal with it and the next jeep isn't sent into the same fire.
 ## Cached for a few seconds (it plans a whole route).
 func _route_guard(team: int) -> Vector2i:
+	if _flag_state(team) != "ground":
+		return Vector2i(-1, -1)
 	var now := _clock
 	if team == _route_guard_team and now < _route_guard_clock and (_route_guard_cache.x < 0 or world.cell_stage(_route_guard_cache.x, _route_guard_cache.y) == MapWorld.Stage.INTACT):
 		return _route_guard_cache
@@ -534,6 +667,8 @@ func _route_guard(team: int) -> Vector2i:
 	var g := _grid("jeep")
 	var route := g.get_id_path(_clamp_cell(world.cell_at(seat.pad.x, seat.pad.y)), _clamp_cell(world.cell_at(pos.x, pos.y)), true)
 	var turrets: Array = world.turrets.filter(func(c: Vector2i) -> bool:
+		if not _knows_position(world.cell_center(c.x, c.y)):
+			return false
 		var owner := world.cell_owner(c.x, c.y)
 		return owner >= 0 and owner != seat.team and world.cell_stage(c.x, c.y) == MapWorld.Stage.INTACT)
 	for at in _jeeps_lost_at:
@@ -560,6 +695,7 @@ func _decide() -> void:
 	if not _truce_recost.is_empty():
 		return  # the grids are being costed for the ceasefire's end: this thought waits for them (`_truce_recost`)
 	var enemy := _enemy()
+	var scout_goal := _scout_target(_here()) if _quest_fog_enabled() and enemy == null else Vector2.INF
 	var near_base := false
 	var jeep := _vehicle.kind == "jeep"
 	var enemy_flag := _flag_state(1 - seat.team)
@@ -623,6 +759,7 @@ func _decide() -> void:
 		_goal = Goal.HOME  # flag out: swap for the jeep to carry it
 		_goal_pos = seat.pad
 	elif truce and _vehicle.kind != "asv" and seat.lives.get("asv", 0) > 0 \
+			and (not _quest_fog_enabled() or _enemy_pad_known()) \
 			and Projectiles.ASV_MINES_PER_MATCH - int(game.projectiles.asv_mines_left[seat.team]) < 10 and game.ceasefire_left > 45.0:
 		_goal = Goal.HOME  # nothing (more) to do here: swap for the ASV and mine the ways in
 		_goal_pos = seat.pad
@@ -648,9 +785,24 @@ func _decide() -> void:
 			and seat.lives.get("helicopter", 0) > 0:
 		_goal = Goal.HOME  # what is left is out of our reach (on an island, say): swap for the helicopter
 		_goal_pos = seat.pad
-	elif not truce and jeep and enemy == null and seat.has_pad:
-		_goal = Goal.HOME  # nothing a jeep could do
+	elif scout_goal != Vector2.INF:
+		_goal = Goal.SCOUT
+		_goal_pos = scout_goal
+	elif _quest_fog_enabled() and enemy == null and _vehicle.kind != "helicopter" \
+			and seat.lives.get("helicopter", 0) > 0 and _scout_target(_here(), "helicopter") != Vector2.INF:
+		_goal = Goal.HOME
 		_goal_pos = seat.pad
+
+	elif not truce and jeep and enemy == null and seat.has_pad:
+		if not _quest_fog_enabled():
+			_goal = Goal.HOME  # nothing a jeep could do
+		else:
+			if scout_goal != Vector2.INF:
+				_goal = Goal.SCOUT
+				_goal_pos = scout_goal
+			else:
+				_goal = Goal.HOME
+				_goal_pos = seat.pad
 	else:
 		_goal = Goal.GUARD
 		_bored += 0.0 if truce else THINK_EVERY
@@ -752,8 +904,19 @@ func _water_lure(enemy: Vehicle) -> Vector2:
 func _enemy_pad() -> Vector2:
 	for s in game.seats:
 		if s.team != seat.team and s.has_pad:
+			if _quest_fog_enabled() and not _knows_position(s.pad):
+				return -seat.pad
 			return s.pad
 	return -seat.pad
+
+
+func _enemy_pad_known() -> bool:
+	if not _quest_fog_enabled():
+		return true
+	for s in game.seats:
+		if s.team != seat.team and s.has_pad:
+			return _knows_position(s.pad)
+	return false
 
 
 ## What a raid shoots at, kept until it is knocked out (or can't be got at any more: a bridge went down): see
@@ -785,9 +948,9 @@ func _best_raid(kind: String, from: Vector2) -> Vector2i:
 	var houses: Array = []
 	if _flag_state(enemy_team) == "locked":
 		houses = [game.flags[enemy_team]["building"]]
-	elif _flag_state(enemy_team) == "hidden":
+	elif _flag_state(enemy_team) in ["hidden", "unknown"]:
 		houses = world.flag_buildings[enemy_team].filter(func(c: Vector2i) -> bool:
-			return world.cell_stage(c.x, c.y) == MapWorld.Stage.INTACT)
+			return _knows_position(world.cell_center(c.x, c.y)) and world.cell_stage(c.x, c.y) == MapWorld.Stage.INTACT)
 	var house := _easiest_house(houses, kind, from)
 	if house.x < 0:
 		return _clear_way(_nearest_in_reach(_enemy_turrets(), kind, from), kind, from)
@@ -906,6 +1069,8 @@ func _enemy_turrets() -> Array:
 	if not _turrets_known:
 		_turrets_known = true
 		_turrets_left = world.turrets.filter(func(c: Vector2i) -> bool:
+			if not _knows_position(world.cell_center(c.x, c.y)):
+				return false
 			var owner := world.cell_owner(c.x, c.y)
 			return owner >= 0 and owner != seat.team and world.cell_stage(c.x, c.y) == MapWorld.Stage.INTACT)
 	return _turrets_left
@@ -1155,6 +1320,8 @@ func _find_supply(enemy: Vehicle, busy: bool) -> bool:
 		wants.append("ammoDepot")
 	for d in world.depots:
 		var cell: Vector2i = d["cell"]
+		if not _knows_position(world.cell_center(cell.x, cell.y)):
+			continue
 		var away := world.cell_center(cell.x, cell.y).distance_to(_here())
 		if d["kind"] in wants and away < far and not _supply_duds.has(cell) and _supply_works(cell):
 			far = away
@@ -1189,6 +1356,8 @@ func _supply_stop(cell: Vector2i) -> Vector2:
 func _served_by(p: Vector2, cell: Vector2i, margin: float = 0.0) -> bool:
 	for d in world.depots:
 		var c: Vector2i = d["cell"]
+		if _quest_fog_enabled() and not _knows_position(world.cell_center(c.x, c.y)):
+			continue
 		if c != cell and world.cell_stage(c.x, c.y) == MapWorld.Stage.DESTROYED:
 			continue
 		if game.on_depot_pad(p, c, -margin if c == cell else margin) != (c == cell):
@@ -1275,7 +1444,8 @@ func _pick_target(enemy: Vehicle) -> void:
 		_shoot_cell = _raid
 		return
 	for cell in world.turrets:
-		if world.cell_stage(cell.x, cell.y) != MapWorld.Stage.INTACT or world.cell_owner(cell.x, cell.y) == seat.team:
+		if not _knows_position(world.cell_center(cell.x, cell.y)) \
+				or world.cell_stage(cell.x, cell.y) != MapWorld.Stage.INTACT or world.cell_owner(cell.x, cell.y) == seat.team:
 			continue
 		var d := world.cell_center(cell.x, cell.y).distance_to(here)
 		if d < best:
@@ -1314,9 +1484,13 @@ func _drive_ground(dt: float) -> Dictionary:
 			return off
 	if _unstick > 0.0:
 		_unstick -= dt
+		if v.kind in ["tank", "asv"] and not _water_safe(here, _unstick_throttle):
+			_unstick_throttle = -_unstick_throttle
 		if _near_mine(here + _ahead(v.heading) * _unstick_throttle, here):
 			_unstick_throttle = -_unstick_throttle  # not onto a mine: the other way, or only turn
 		var go := 0.0 if _near_mine(here + _ahead(v.heading) * _unstick_throttle, here) else _unstick_throttle
+		if v.kind in ["tank", "asv"] and not _water_safe(here, go):
+			go = 0.0
 		return {"throttle": go, "steer": _unstick_steer, "turret": _turret_input()}
 	if _give_way > 0.0:
 		_give_way -= dt
@@ -1981,12 +2155,31 @@ func _next_waypoint(here: Vector2) -> Vector2:
 		var p := world.cell_center(c.x, c.y)
 		# A cell that still blocks is never "reached": it has to be shot away (see `_breach_cell`).
 		var blocks := world.cell_blocks(c.x, c.y, _vehicle.kind, seat.team, _crushing())
-		if _path_i < _path.size() - 1 and p.distance_to(here) < WAYPOINT_REACH and not blocks:
+		var reach := WAYPOINT_REACH
+		if _vehicle.kind in ["tank", "asv"]:
+			for d in SIDES:
+				var beside := world.cell_center(c.x + d.x, c.y + d.y)
+				if world.water_level(beside.x, beside.y) == 2:
+					reach = 0.8
+					break
+		if _path_i < _path.size() - 1 and p.distance_to(here) < reach and not blocks:
 			_path_i += 1
 			continue
 		return p
 	# Past the end of the path (it may stop short of a goal inside a house): the last few metres straight at it.
 	return _goal_pos if _goal_pos != Vector2.INF and _goal_pos.distance_to(here) < MapWorld.TILE * 3 else Vector2.INF
+
+
+## Recovery must not reverse a ground vehicle off a bridge or shoreline into deep water.
+func _water_safe(here: Vector2, throttle: float) -> bool:
+	if throttle == 0.0:
+		return true
+	var direction := _ahead(_vehicle.heading) * signf(throttle)
+	for step in range(1, 7):
+		var at := here + direction * (step * 0.5)
+		if world.water_level(at.x, at.y) == 2:
+			return false
+	return true
 
 
 ## The next cell on our path that still stands in the way (within a couple of waypoints), or (−1, −1).
@@ -2205,9 +2398,12 @@ func _enemy_structures() -> Array[Vector2i]:
 		_enemy_cells_found = true
 		for row in MapWorld.ROWS:
 			for col in MapWorld.COLS:
+				if not _knows_position(world.cell_center(col, row)):
+					continue
 				var owner := world.cell_owner(col, row)
-				if owner >= 0 and owner != seat.team:
-					_enemy_cells.append(Vector2i(col, row))
+				var cell := Vector2i(col, row)
+				if owner >= 0 and owner != seat.team and not _enemy_cells.has(cell):
+					_enemy_cells.append(cell)
 	return _enemy_cells
 
 
@@ -2310,6 +2506,10 @@ static func _forbid_key(key: String, col: int, row: int) -> int:
 func base_cost(key: String, col: int, row: int) -> float:
 	if _forbidden.has(_forbid_key(key, col, row)):
 		return INF  # learnt the hard way (see `_remember_drowning`, `_block_for_jeep`)
+	if _quest_fog_enabled():
+		_ensure_quest_exploration()
+	if _quest_fog_enabled() and _quest_explored[world.idx(col, row)] == 0:
+		return 1.0
 	# Deep water drowns everything but a jeep on floats (a quarter speed). Tiles mix depths, so look at nine spots:
 	# two deep ones and a tank or ASV keeps out; one makes it a tight squeeze.
 	var deep := 0
@@ -2417,6 +2617,8 @@ func _stamp_danger(cell: Vector2i, delta: int) -> Array[Vector2i]:
 
 
 func _on_cell_changed(col: int, row: int) -> void:
+	if _quest_fog_enabled() and not _knows_position(world.cell_center(col, row)):
+		return
 	_centre_water[world.idx(col, row)] = UNKNOWN
 	_deep_count[world.idx(col, row)] = UNKNOWN
 	var cell := Vector2i(col, row)
@@ -2449,6 +2651,8 @@ func _refresh_mines() -> void:
 	var now := {}
 	for m in game.projectiles.mine_list():
 		var p: Vector2 = m["pos"]
+		if not _knows_position(p):
+			continue
 		now[Vector2i(roundi(p.x * 8.0), roundi(p.y * 8.0))] = p
 	for key in _mine_cells.keys():
 		if not now.has(key):
@@ -2517,9 +2721,10 @@ func _block_cell(c: Vector2i) -> void:
 func _want_move_flag() -> bool:
 	if difficulty < 1 or _flag_moved or not game.in_ceasefire():
 		return false
-	if not _hideout_planned:
+	if not _hideout_planned or (_quest_fog_enabled() and _hideout == Vector2.INF and _clock >= _hideout_retry_at):
 		_hideout_planned = true
 		_plan_hideout()
+		_hideout_retry_at = _clock + 30.0
 	if _hideout == Vector2.INF:
 		return false
 	var state := _flag_state(seat.team)
@@ -2535,7 +2740,9 @@ func _hide_ok() -> bool:
 		return false
 	if game.in_ceasefire():
 		return true
-	return world.flag_buildings[seat.team].all(func(c: Vector2i) -> bool: return world.cell_stage(c.x, c.y) != MapWorld.Stage.INTACT)
+	var known_houses: Array = world.flag_buildings[seat.team].filter(
+		func(c: Vector2i) -> bool: return _knows_position(world.cell_center(c.x, c.y)))
+	return known_houses.all(func(c: Vector2i) -> bool: return world.cell_stage(c.x, c.y) != MapWorld.Stage.INTACT)
 
 
 ## Our flag lies exposed somewhere it shouldn't (not at the hideout we put it in).
@@ -2551,12 +2758,14 @@ func _expose_target() -> Vector2i:
 	if _flag_state(seat.team) == "locked":
 		_expose = game.flags[seat.team]["building"]
 		return _expose
-	if _expose.x >= 0 and world.cell_stage(_expose.x, _expose.y) == MapWorld.Stage.INTACT and _flag_state(seat.team) == "hidden":
+	if _expose.x >= 0 and _knows_position(world.cell_center(_expose.x, _expose.y)) \
+			and world.cell_stage(_expose.x, _expose.y) == MapWorld.Stage.INTACT and _flag_state(seat.team) == "hidden":
 		return _expose
 	_expose = Vector2i(-1, -1)
 	if _flag_state(seat.team) != "hidden":
 		return world.cell_at(seat.pad.x, seat.pad.y)
-	_expose = _nearest(world.flag_buildings[seat.team].filter(func(c: Vector2i) -> bool: return world.cell_stage(c.x, c.y) == MapWorld.Stage.INTACT), _here())
+	_expose = _nearest(world.flag_buildings[seat.team].filter(func(c: Vector2i) -> bool:
+		return _knows_position(world.cell_center(c.x, c.y)) and world.cell_stage(c.x, c.y) == MapWorld.Stage.INTACT), _here())
 	return _expose if _expose.x >= 0 else world.cell_at(seat.pad.x, seat.pad.y)
 
 
@@ -2564,12 +2773,17 @@ func _expose_target() -> Vector2i:
 ## to (far, round water, past our turrets), not on top of our pad. Kept only if it beats our flag houses by a margin.
 func _plan_hideout() -> void:
 	_hideout = Vector2.INF
+	if _quest_fog_enabled() and not _enemy_pad_known():
+		_hideout_retry_at = _clock + 30.0
+		return
 	_sync_truce_grids()
 	var jg := _grid("jeep")
 	var ep := _enemy_pad()
 	var from_enemy := _clamp_cell(world.cell_at(ep.x, ep.y))
 	var from_us := _clamp_cell(world.cell_at(seat.pad.x, seat.pad.y))
-	var ours: Array = world.turrets.filter(func(c: Vector2i) -> bool: return world.cell_owner(c.x, c.y) == seat.team and world.cell_stage(c.x, c.y) == MapWorld.Stage.INTACT)
+	var ours: Array = world.turrets.filter(func(c: Vector2i) -> bool:
+		return _knows_position(world.cell_center(c.x, c.y)) and world.cell_owner(c.x, c.y) == seat.team \
+				and world.cell_stage(c.x, c.y) == MapWorld.Stage.INTACT)
 	var cover := func(p: Vector2) -> int:
 		return ours.filter(func(t: Vector2i) -> bool: return world.cell_center(t.x, t.y).distance_to(p) < Turrets.RANGE * 0.85).size()
 	var reach := _reachable("jeep")
@@ -2578,6 +2792,8 @@ func _plan_hideout() -> void:
 		for col in range(2, MapWorld.COLS - 2, 2):
 			var c := Vector2i(col, row)
 			var p := world.cell_center(col, row)
+			if _quest_fog_enabled() and not _knows_position(p):
+				continue
 			if world.solid_class(col, row) != "" or world.surface(p.x, p.y) == "water" or jg.is_point_solid(c) or _mine_danger[world.idx(col, row)] > 0 \
 					or not reach.has(c):
 				continue
@@ -2586,6 +2802,8 @@ func _plan_hideout() -> void:
 			cands.append([cover.call(p) * 4.0 + p.distance_to(ep) * 0.05, c])
 	cands.sort_custom(func(a: Array, b: Array) -> bool: return a[0] > b[0])
 	var enemy_cost := func(c: Vector2i) -> float:
+		if _quest_fog_enabled():
+			return ep.distance_to(world.cell_center(c.x, c.y))
 		var path := jg.get_id_path(from_enemy, c, jg.is_point_solid(c))  # (a flag house: up to its door)
 		if path.is_empty():
 			return -1.0
@@ -2601,6 +2819,8 @@ func _plan_hideout() -> void:
 		var own := jg.get_id_path(from_us, c, false)
 		if own.is_empty() or own.size() > 110:
 			continue
+		if _quest_fog_enabled() and not _path_is_explored(own):
+			continue
 		var cost: float = enemy_cost.call(c)
 		if cost < 0.0:
 			continue
@@ -2609,12 +2829,16 @@ func _plan_hideout() -> void:
 			best = sc
 			_hideout = world.cell_center(c.x, c.y)
 	# Worth it? Compare with the flag houses as they stand.
-	var houses: Array = world.flag_buildings[seat.team]
+	var houses: Array = world.flag_buildings[seat.team].filter(func(c: Vector2i) -> bool:
+		return _knows_position(world.cell_center(c.x, c.y)))
 	var house_best := -INF
 	for h in houses:
 		var hc := _clamp_cell(h)
 		var cost: float = enemy_cost.call(hc)
-		house_best = maxf(house_best, score.call(hc, maxf(cost, 0.0), jg.get_id_path(from_us, hc, true).size()))
+		var own := jg.get_id_path(from_us, hc, true)
+		if cost < 0.0 or (_quest_fog_enabled() and not _path_is_explored(own)):
+			continue
+		house_best = maxf(house_best, score.call(hc, cost, own.size()))
 	if _hideout != Vector2.INF and best < house_best * 1.25 + 4.0:
 		_hideout = Vector2.INF
 	# And a tank must be able to get within range of a flag house now, to shoot it open (during a ceasefire the way
@@ -2625,11 +2849,20 @@ func _plan_hideout() -> void:
 		for h in houses:
 			var hc := world.cell_center(h.x, h.y)
 			var route := gg.get_id_path(_clamp_cell(world.cell_at(seat.pad.x, seat.pad.y)), _clamp_cell(h), true)
-			if not route.is_empty() and world.cell_center(route[-1].x, route[-1].y).distance_to(hc) < RANGE["tank"] * 0.8:
+			if not route.is_empty() and (not _quest_fog_enabled() or _path_is_explored(route)) \
+					and world.cell_center(route[-1].x, route[-1].y).distance_to(hc) < RANGE["tank"] * 0.8:
 				reachable = true
 				break
 		if not reachable:
 			_hideout = Vector2.INF
+	_hideout_retry_at = _clock + 30.0
+
+
+func _path_is_explored(path: Array[Vector2i]) -> bool:
+	for cell in path:
+		if not _knows_position(world.cell_center(cell.x, cell.y)):
+			return false
+	return true
 
 
 func _in_mine_reach() -> bool:
@@ -2641,9 +2874,17 @@ func _in_mine_reach() -> bool:
 func _want_mines(enemy: Vehicle, near_base: bool) -> bool:
 	if _vehicle.ammo2 <= 0.0 or game.projectiles.asv_mines_left[seat.team] <= 0:
 		return false
+	if _quest_fog_enabled() and not _enemy_pad_known():
+		return false
 	if not _mines_planned:
+		if _quest_fog_enabled() and _clock < _mine_retry_at:
+			return false
 		_mines_planned = true
 		_start_mine_plan()  # (no spots yet: `_decide` waits for them)
+		if _mine_plan.is_empty() and _mine_spots.is_empty() and _quest_fog_enabled():
+			_mines_planned = false
+			_mine_retry_at = _clock + 30.0
+			return false
 	# Drop spots we can't get to (8 s without getting closer) or that enemy mines now cover.
 	while not _mine_spots.is_empty():
 		var c := world.cell_at(_mine_spots[0].x, _mine_spots[0].y)
@@ -2675,17 +2916,21 @@ func _plan_mine_spots() -> void:
 ## starts it as it comes up the lift, so the spots are ready long before it can move; till then it holds its next
 ## thought (`drive`, `_decide`), as the plan is part of that thought.
 var _mine_plan := {}
+var _mine_retry_at := 0.0
 
 
 func _start_mine_plan() -> void:
 	_mine_spots.clear()
 	_mine_plan.clear()
+	if _quest_fog_enabled() and not _enemy_pad_known():
+		return
 	_sync_truce_grids()
 	var budget := mini(int(_vehicle.ammo2), int(game.projectiles.asv_mines_left[seat.team]))
 	if budget <= 0:
 		return
 	var ep := _enemy_pad()
-	var ends: Array = world.flag_buildings[seat.team].filter(func(c: Vector2i) -> bool: return world.cell_stage(c.x, c.y) == MapWorld.Stage.INTACT)
+	var ends: Array = world.flag_buildings[seat.team].filter(func(c: Vector2i) -> bool:
+		return _knows_position(world.cell_center(c.x, c.y)) and world.cell_stage(c.x, c.y) == MapWorld.Stage.INTACT)
 	ends.append(world.cell_at(seat.pad.x, seat.pad.y))
 	if _flag_moved and _flag_state(seat.team) == "ground":
 		var fp: Vector2 = game.flags[seat.team]["pos"]
@@ -2712,6 +2957,9 @@ func _step_mine_plan() -> void:
 		return
 	_pick_mine_spots(plan)
 	_mine_plan.clear()
+	if _quest_fog_enabled() and _mine_spots.is_empty():
+		_mines_planned = false
+		_mine_retry_at = _clock + 30.0
 	_think = 0.0  # the thought that wanted the spots, now with them
 
 
@@ -2733,6 +2981,8 @@ func _score_mine_route(plan: Dictionary, route: Array[Vector2i], e: Vector2i) ->
 					continue
 				seen[c] = true
 				var p := world.cell_center(c.x, c.y)
+				if _quest_fog_enabled() and not _knows_position(p):
+					continue
 				var d := p.distance_to(ec)
 				if d < MINE_NEAR * MapWorld.TILE or d > MINE_FAR * MapWorld.TILE or p.distance_to(seat.pad) < 3.5 * MapWorld.TILE \
 				or p.distance_to(ep) < 3.0 * MapWorld.TILE:
@@ -2757,8 +3007,9 @@ func _pick_mine_spots(plan: Dictionary) -> void:
 	cells.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return score[a] > score[b])
 	var taken: Array[Vector2] = []
 	for m in game.projectiles.mine_list():
-		if int(m["team"]) == seat.team:
-			taken.append(m["pos"])
+		var mine_pos: Vector2 = m["pos"]
+		if int(m["team"]) == seat.team or (_quest_fog_enabled() and _knows_position(mine_pos)):
+			taken.append(mine_pos)
 	var picked: Array[Vector2] = []
 	for c in cells:
 		if picked.size() >= budget:

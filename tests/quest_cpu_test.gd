@@ -116,8 +116,11 @@ func _initialize() -> void:
 			_check(hidden, "unexplored computer vehicle is concealed in %s graphics" % ("Original" if original else "Open Fire"))
 		game.set_physics_process(false)
 		game.deploy(game.seats[0], "tank")
+		_check(game.seats[1].ai._enemy() == null,
+			"computer cannot locate the player on its unexplored ground")
+		game.seats[1].ai._reveal_quest(game.seats[0].pad, FogOfWar.SIGHT_RADIUS)
 		_check(game.seats[1].ai._enemy() == game.seats[0].vehicle,
-			"computer can locate the player without its own exploration fog")
+			"computer locates the player after independently exploring its ground")
 		controls._origin = XROrigin3D.new()
 		controls.add_child(controls._origin)
 		controls._camera = XRCamera3D.new()
