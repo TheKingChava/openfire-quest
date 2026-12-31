@@ -1,0 +1,147 @@
+extends "res://tests/test_base.gd"
+
+var main: Node
+var controls: QuestTabletop
+
+
+func _initialize() -> void:
+	GamePaths.data_override = OS.get_environment("OPENFIRE_TEST_MEDIA")
+	if preload("res://tests/needs_original.gd").skip(self):
+		return
+	var saved_skill: Variant = Progress.setting("ai_difficulty", 1)
+	var saved_graphics: Variant = Progress.setting(OriginalArt.SETTING, OriginalArt.OPEN_FIRE)
+	main = load("res://scripts/main.gd").new()
+	controls = QuestTabletop.new()
+	controls.process_mode = Node.PROCESS_MODE_DISABLED
+	controls._window = root
+	main.set("_quest_tabletop", controls)
+	main.add_child(controls)
+	root.add_child(main)
+	await process_frame
+	await process_frame
+	_check(main.call("_display_version") == "0.2.0" and Updater.current_version() == ProjectSettings.get_setting("application/config/version"),
+		"Quest displays its build version without changing the existing network compatibility version")
+	main.call("_choose_map", Game.Mode.SOLO)
+	await process_frame
+	await process_frame
+	_check(_plate("VS COMPUTER") != null and _plate("ONLINE") != null, "training retains online and offers the computer")
+	await _click(_plate("VS COMPUTER"))
+	_check(_plate("TRAINING") != null and _plate("ONLINE") != null, "computer screen retains training and online")
+	var selected: Dictionary = main.get("_selected")
+	_check(selected.get("playerMode") == "2player",
+		"computer screen selects a two-player map")
+	for i in 3:
+		var chip := _chip(i)
+		_check(chip != null and chip.is_visible_in_tree() and not chip.disabled, "computer skill %d is accessible" % i)
+		await _click(chip)
+		_check(int(Progress.setting("ai_difficulty", -1)) == i, "computer skill %d is saved by the Quest pointer" % i)
+	await _click(_plate("TRAINING"))
+	_check(_plate("VS COMPUTER") != null, "training returns to solo selection")
+	await _click(_plate("VS COMPUTER"))
+	_check(_chip(2).button_pressed, "computer skill persists after leaving the screen")
+
+	for original in [false, true]:
+		Progress.set_setting(OriginalArt.SETTING, OriginalArt.ORIGINAL if original else OriginalArt.OPEN_FIRE)
+		await _click(_plate("START"))
+		var game := main.get("_game") as Game
+		_check(game != null and game.mode == Game.Mode.VS_CPU, "Quest starts a computer match")
+		if game == null:
+			break
+		_check(OriginalArt.in_use() == original, "selected graphics mode is active for this computer match")
+		_check(game.ai_difficulty == 2 and game.seats.size() == 2 and game.seats[0].local
+			and not game.seats[1].local and game.seats[1].ai != null and game.seats[1].view == null,
+			"chosen skill creates one local view and a computer seat")
+		_check(game._fog != null and game._fog.private_online, "computer match enables private exploration fog")
+		var fog := game._fog
+		var own: Vector2 = game.seats[0].pad
+		var enemy: Vector2 = game.seats[1].pad
+		_check(fog.is_explored(own) and not fog.is_explored(enemy), "only the local pad is initially revealed")
+		for i in 900:
+			await physics_frame
+			if game.seats[1].vehicle != null:
+				break
+		var bot: Vehicle = game.seats[1].vehicle
+		_check(bot != null, "computer actually deploys a vehicle")
+		if bot:
+			game._update_views()
+			_check(not fog.is_explored(Vector2(bot.x, bot.z)), "computer vehicle does not reveal the player's map")
+			var markers: Array = game.seats[0].view.minimap.markers
+			_check(markers.all(func(marker: Dictionary) -> bool: return fog.is_explored(marker["pos"])),
+				"minimap markers cannot reveal unexplored positions")
+			_check(not Audio.allows_position(MapWorld.to_3d(bot.x, bot.z)),
+				"computer sounds cannot reveal an unexplored position")
+			fog._cull_geometry()
+			var geometries := bot.find_children("*", "GeometryInstance3D", true, false)
+			var hidden := not geometries.is_empty()
+			for geometry: GeometryInstance3D in geometries:
+				hidden = hidden and geometry.layers == 0
+			_check(hidden, "unexplored computer vehicle is concealed in %s graphics" % ("Original" if original else "Open Fire"))
+		game.set_physics_process(false)
+		game.deploy(game.seats[0], "tank")
+		controls._origin = XROrigin3D.new()
+		controls.add_child(controls._origin)
+		controls._camera = XRCamera3D.new()
+		controls._origin.add_child(controls._camera)
+		var explored := fog.explored.duplicate()
+		controls.toggle_view()
+		controls._update_view(0.0)
+		_check(controls._chasing and game._fog == fog and fog.explored == explored,
+			"chase view retains the computer match's explored map")
+		controls.toggle_view()
+		controls._update_view(0.0)
+		_check(not controls._chasing and game._fog == fog and fog.explored == explored,
+			"returning to tabletop retains the explored map")
+		controls._origin.queue_free()
+		controls._origin = null
+		controls._camera = null
+		game.queue_free()
+		await process_frame
+		main.set("_game", null)
+		main.call("_choose_map", Game.Mode.VS_CPU)
+		await process_frame
+		await process_frame
+
+	var maps: Array = main.get("_maps")
+	main.set("_maps", maps.filter(func(m: Dictionary) -> bool: return m["playerMode"] != "2player"))
+	main.set("_level", 1)
+	main.call("_choose_map", Game.Mode.VS_CPU)
+	await process_frame
+	selected = main.get("_selected")
+	_check(selected.get("playerMode") == "2player" and str(selected.get("id", "")).begins_with("random:"),
+		"no two-player campaign entries falls back to a two-player random map")
+	Progress.set_setting("ai_difficulty", saved_skill)
+	Progress.set_setting(OriginalArt.SETTING, saved_graphics)
+	main.queue_free()
+	await process_frame
+	_finish()
+
+
+func _plate(text: String) -> SteelPlate:
+	return _find(main, func(n: Node) -> bool: return n is SteelPlate and n.label == text) as SteelPlate
+
+
+func _chip(index: int) -> Chip:
+	return _find(main, func(n: Node) -> bool: return n is Chip and n.get_meta("focus_key", "") == "quest-ai:%d" % index) as Chip
+
+
+func _find(node: Node, matches: Callable) -> Node:
+	if node.is_queued_for_deletion():
+		return null
+	if matches.call(node):
+		return node
+	for child in node.get_children():
+		var found := _find(child, matches)
+		if found:
+			return found
+	return null
+
+
+func _click(button: BaseButton) -> void:
+	if button == null:
+		_check(false, "button to click exists")
+		return
+	controls._pointed = button.get_global_rect().get_center()
+	controls._click(MOUSE_BUTTON_LEFT, true)
+	controls._click(MOUSE_BUTTON_LEFT, false)
+	await process_frame
+	await process_frame

@@ -308,7 +308,7 @@ func start(entry: Dictionary, p_mode: int = Mode.SOLO) -> bool:
 		flags.append(flag)
 
 	_build_views()
-	if quest_controls and mode in [Mode.SOLO, Mode.HOST, Mode.CLIENT] and TABLETOP_FOG:
+	if quest_controls and mode in [Mode.SOLO, Mode.VS_CPU, Mode.HOST, Mode.CLIENT] and TABLETOP_FOG:
 		_add_fog()
 	set_daylight(Daylight.wanted())
 	_build_snow()
@@ -540,7 +540,7 @@ func set_daylight(on: bool) -> void:
 func _add_fog() -> void:
 	var fog := FogOfWar.new()
 	fog.name = "FogOfWar"
-	fog.private_online = mode in [Mode.HOST, Mode.CLIENT]
+	fog.private_online = mode in [Mode.VS_CPU, Mode.HOST, Mode.CLIENT]
 	add_child(fog)
 	fog.setup(world.land_rect().grow(TABLETOP_SEA_TILES).intersection(Rect2i(0, 0, MapWorld.COLS, MapWorld.ROWS)))
 	for seat in seats:

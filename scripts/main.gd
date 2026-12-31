@@ -519,6 +519,12 @@ func _clear_screen() -> void:
 	_status_lamp = null
 
 
+func _display_version() -> String:
+	if _quest_tabletop:
+		return str(ProjectSettings.get_setting("application/config/quest_version", Updater.current_version()))
+	return Updater.current_version()
+
+
 ## A menu screen's base. Title and New game show the live flyover; the other screens stand on the bunker wall, with
 ## camo panels `camo` px wide left and right. Behind the wall the flyover (and the title music) runs on, hidden, so
 ## the title comes straight back. The CONFIGURE window has the wall only.
@@ -798,7 +804,7 @@ func _front_menu(new_game: bool) -> void:
 		_plate(bar, "Map editor", _show_editor, "Map editor · draw your own island")
 		_plate(bar, "Configure", _show_settings, "Configure · controls, screen and sound")
 		_plate(bar, "Quit", func() -> void: get_tree().quit(), "Quit · back to the desktop")
-		bar.set_corner("v" + Updater.current_version())
+		bar.set_corner("v" + _display_version())
 		var credits := Chip.new("Credits", 14)
 		credits.toggle_mode = false
 		MenuParts.named(credits, "Credits")
@@ -1102,14 +1108,18 @@ func _choose_map(mode: int) -> void:
 	var levels := _levels_of(player_mode)
 	# A host can pick a saved map too: it goes to the guest with the match (`OnlineMatch`).
 	var custom: Array = _custom_entries(player_mode)
-	if _level == CUSTOM_LEVEL and custom.is_empty():
+	if levels.is_empty() and (_level != CUSTOM_LEVEL or custom.is_empty()):
+		_level = RANDOM_LEVEL
+	elif _level == CUSTOM_LEVEL and custom.is_empty():
 		_level = levels[0]
-	if _level not in [RANDOM_LEVEL, CUSTOM_LEVEL] and (not levels.has(_level) or not Progress.level_unlocked(_maps, player_mode, _level)):
+	if not levels.is_empty() and _level not in [RANDOM_LEVEL, CUSTOM_LEVEL] and (not levels.has(_level) or not Progress.level_unlocked(_maps, player_mode, _level)):
 		_level = levels[0]
 	_menu_screen()
 	var back := func() -> void: _setup_match(mode)
 	if _quest_tabletop == null:
 		_screen.set_meta("back", back)  # Esc
+	elif mode == Game.Mode.VS_CPU:
+		_screen.set_meta("back", func() -> void: _choose_map(Game.Mode.SOLO))
 
 	# The tabs: ★ random, the levels (locked ones greyed), Add-ons.
 	var tabs := HBoxContainer.new()
@@ -1337,6 +1347,11 @@ func _choose_map(mode: int) -> void:
 	elif _level == CUSTOM_LEVEL:
 		note = "Maps you saved from the map editor."
 	info.add_child(Kit.text(note, 14, Kit.TEXT_DIM))
+	if _quest_tabletop and mode == Game.Mode.VS_CPU:
+		info.add_child(_gap(10))
+		info.add_child(MenuParts.caption("Computer skill"))
+		info.add_child(MenuParts.chips(AI_LEVELS, clampi(int(Progress.setting("ai_difficulty", 1)), 0, 2),
+			func(i: int) -> void: Progress.set_setting("ai_difficulty", i), 16, "quest-ai"))
 
 	var bar := _plate_bar()
 	if _quest_tabletop == null:
@@ -1346,6 +1361,10 @@ func _choose_map(mode: int) -> void:
 		if host:
 			_plate(bar, "Back", _show_online, "Back · online")
 		else:
+			if mode == Game.Mode.SOLO:
+				_plate(bar, "Vs computer", func() -> void: _choose_map(Game.Mode.VS_CPU), "Vs computer · choose a two-player map and skill")
+			elif mode == Game.Mode.VS_CPU:
+				_plate(bar, "Training", func() -> void: _choose_map(Game.Mode.SOLO), "Training · return to solo maps")
 			_plate(bar, "Online", _show_online, "Online · host or join another Quest")
 	var go := _plate(bar, "Host game" if host else "Start", func() -> void:
 		if _selected.is_empty():
@@ -1894,7 +1913,7 @@ func _show_settings(section: String = "") -> void:
 			bar.set_hint("Screen · F11 or Alt+Enter toggles fullscreen at any time")
 		"startup":
 			_build_startup(v)
-			bar.set_hint("Startup · Open Fire %s" % Updater.current_version())
+			bar.set_hint("Startup · Open Fire %s" % _display_version())
 		"debug":
 			_build_debug(v)
 			bar.set_hint("Debug · saved on this machine; a release build ignores it")
@@ -2129,7 +2148,7 @@ func _build_startup(v: VBoxContainer) -> void:
 		for c in intro.get_children():
 			(c as BaseButton).disabled = true
 	_setting(v, "Intro", intro, "The original's logos and title film, when the game starts. Any key skips them too.")
-	_setting(v, "Version", MenuParts.line(Updater.current_version(), 19))
+	_setting(v, "Version", MenuParts.line(_display_version(), 19))
 	_setting(v, "Check for updates", _on_off(bool(Progress.setting(Updater.SETTING, true)),
 		func(on: bool) -> void: Progress.set_setting(Updater.SETTING, on), "check_updates"),
 		"When the launcher opens, ask GitHub whether a newer Open Fire is out.")

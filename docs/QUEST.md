@@ -109,6 +109,9 @@ Controller models: [WebXR Input Profiles](../assets/quest_controls_license.txt),
 5. Press X to pause and choose **Configure** for settings. Original uses the original's sprites; Open Fire uses its 3D
    graphics. The player's chosen team colour applies to their units.
 
+To play against the computer, choose **Vs computer** on the mission screen, select its skill and a two-player map,
+then choose **Start**. Choose **Training** to return to solo maps. Each side reveals its own map as it explores.
+
 ## Internet multiplayer
 
 On the mission screen choose **Online**, then Host or Join and use the six-letter code. Each player needs a compatible
