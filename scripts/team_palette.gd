@@ -33,7 +33,24 @@ static var _chosen: Array = DEFAULT.duplicate()
 
 
 static func preset(team: int) -> Dictionary:
-	return PRESETS[_chosen[clampi(team, 0, 1)]]
+	return PRESETS[index(team)]
+
+
+## The preset a team plays in: its pick, or, for a third or fourth side nobody picked for, the next colour not taken.
+static func index(team: int) -> int:
+	if team >= 0 and team < _chosen.size():
+		return _chosen[team]
+	if team < _chosen.size():
+		return _chosen[0]
+	var taken := _chosen.duplicate()
+	var out := 0
+	for extra in team - _chosen.size() + 1:
+		for i in [2, 3, 4, 5, 6, 7, 0, 1]:
+			if not i in taken:
+				out = i
+				break
+		taken.append(out)
+	return out
 
 
 static func paint(team: int) -> Color:
@@ -74,13 +91,13 @@ static func team_name(team: int) -> String:
 	return preset(team)["name"]
 
 
-## The preset indices in play, [team 0, team 1].
+## The preset indices in play, [team 0, team 1] (and teams 2 and 3 where they picked).
 static func chosen() -> Array:
 	return _chosen.duplicate()
 
 
-## `choice`: preset indices [team 0, team 1]. Anything invalid or a clash falls back to the defaults. Team meshes are
-## cached by team number, so they are dropped when the colours change.
+## `choice`: preset indices [team 0, team 1], or up to four of them. Anything invalid or a clash falls back to the
+## defaults. Team meshes are cached by team number, so they are dropped when the colours change.
 static func use(choice: Array) -> void:
 	var next := sanitize(choice)
 	if next == _chosen:
@@ -92,20 +109,19 @@ static func use(choice: Array) -> void:
 
 
 static func sanitize(choice: Array) -> Array:
-	if choice.size() != 2:
+	if choice.size() < 2 or choice.size() > 4:
 		return DEFAULT.duplicate()
 	var out := []
-	for i in 2:
-		var v = choice[i]
-		if not (v is int or v is float) or int(v) < 0 or int(v) >= PRESETS.size():
+	for v in choice:
+		if not (v is int or v is float) or int(v) < 0 or int(v) >= PRESETS.size() or int(v) in out:
 			return DEFAULT.duplicate()
 		out.append(int(v))
-	return out if out[0] != out[1] else DEFAULT.duplicate()
+	return out
 
 
 ## The players' saved picks, [player 1, player 2].
 static func saved() -> Array:
-	return sanitize(Progress.setting("team_colors", DEFAULT) as Array)
+	return sanitize(Progress.setting("team_colors", DEFAULT) as Array).slice(0, 2)
 
 
 ## Training's colours: your pick, and the island's defences in the original green (brown if you took green). Training

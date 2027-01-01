@@ -349,11 +349,11 @@ static func _build_ground() -> void:
 
 ## The palette: the original's own in row 0, then a row per team in which the green ramp is that team's colour.
 static func _paint_teams() -> void:
-	var img := Image.create_empty(256, 3, false, Image.FORMAT_RGBA8)
-	for row in 3:
+	var img := Image.create_empty(256, 1 + RfmMap.MAX_SIDES, false, Image.FORMAT_RGBA8)
+	for row in 1 + RfmMap.MAX_SIDES:
 		for i in 256:
 			img.set_pixel(i, row, _palette[i])
-	for team in 2:
+	for team in RfmMap.MAX_SIDES:
 		for i in GREEN_RAMP:
 			img.set_pixel(i, team + 1, _shade(TeamPalette.body(team), i, GREEN_BODY))
 		for i in FLAG_SHADES:
@@ -378,8 +378,8 @@ static func _shade(colour: Color, entry: int, base: int) -> Color:
 ## How a team's faces are drawn: (what is added to their cel, palette row). The original has brown and green pictures;
 ## any other colour is the green ones on the team's own row.
 static func team_look(team: int) -> Vector2i:
-	team = clampi(team, 0, 1)
-	var preset: int = TeamPalette.chosen()[team]
+	team = clampi(team, 0, RfmMap.MAX_SIDES - 1)
+	var preset: int = TeamPalette.index(team)
 	return Vector2i(preset, 0) if preset < 2 else Vector2i(1, team + 1)
 
 

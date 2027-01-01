@@ -394,6 +394,12 @@ any change to them between versions would call the wrong one. The host then send
 bytes with their SHA-256 (a random map too, as its tiles), so the guest plays exactly the host's island; a map from the
 editor is kept in the guest's maps as "<name> (from <host>)", once per checksum.
 
+**Three and four players** are online only, on a random map: the host picks Players 3 or 4 on the ★ Random tab
+(`random:<seed>:3p` / `:4p`, made by `scripts/map_generator_multi.gd`), with fog of war off unless switched on there.
+Everyone who joins picks a colour in the lobby (`scripts/online_lobby.gd`), where colours already taken are greyed
+out, and the match starts once every seat has one. The first to bring any enemy flag home wins; a player who loses
+every vehicle or leaves is out and the others play on. The host leaving ends the match.
+
 ## Command-line switches
 
 After `--`; the full list is at the top of `scripts/main.gd`. Any of these skips the launcher.
@@ -489,6 +495,7 @@ touches gameplay.
 | `wall_record_test.gd`     | a fallen wall, gate or berry or stone planter, and a gun tower at each stage, breaks the walls' ends beside it and blows the gate it held, 40 ticks later (a run of gates falls one every 40); run over, a planter does neither; a guest told of the stage changes late ends with the host's map |
 | `hit_points_test.gd`      | each building takes the original's number of hits from each weapon; one pool for houses, hospitals and outposts, a fresh one for the flag house's and gun towers' damaged stage; troops only at 1 point left |
 | `map_generator_test.gd`   | random maps: same seed same map, every shape and size, mirrored piece for piece, a road from bunker to bunker, depot pads open |
+| `multi_match_test.gd`     | three and four players: maps for that many sides; host and guests over ENet through the lobby (taken colours greyed and refused), a guest leaving, the first enemy flag home winning |
 | `quest_tabletop_test.gd` | Quest Touch bindings through seat input and tank movement, edge-to-edge map-scaled docking, tracked spawn/recenter, reveal without clouds, third-person/free head look, real Original helicopter shadow placement, pause/configure and transfer detection |
 | `quest_billboard_test.gd` | Windowed OpenGL render of actual PC pine art from front and side; requires `OPENFIRE_TEST_MEDIA` pointing at a private import |
 | `quest_setup_test.gd` | First-run ZIP staging/activation, relaunch reuse, cancellation and malformed-map failure preserving existing files; optional real PC ZIP via `RF_DISC` |

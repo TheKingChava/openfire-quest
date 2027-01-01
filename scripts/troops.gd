@@ -118,7 +118,7 @@ func _on_cell_changed(col: int, row: int) -> void:
 	var team := world.cell_owner(col, row)
 	if str(t.get("shape", "")).begins_with("BNO_PRISON"):
 		range_ = PRISON_SHAPE_COUNT
-		team = 1 - team
+		team = 1 - team if team < 2 else 0
 	if range_.is_empty():
 		return
 	_inside.append([col, row, team, randi_range(range_[0], range_[1])])

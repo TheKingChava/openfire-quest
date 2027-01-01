@@ -12,6 +12,7 @@ func _initialize() -> void:
 	for col in range(55, 74):
 		arena.set_tile(col, 50, 180)
 	var game := Game.new()
+	game.fog_of_war = true
 	root.add_child(game)
 	game.quest_controls = QuestTabletop.new()
 	game.start({"id": "custom:arena", "name": "Arena", "playerMode": "2player", "level": 0, "path": "", "rfm": arena}, Game.Mode.VS_CPU)

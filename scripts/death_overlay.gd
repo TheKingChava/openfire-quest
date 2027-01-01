@@ -89,7 +89,7 @@ func _build_skull() -> void:
 	for i in 6:
 		k.box(Vector3(-0.38 + i * 0.152, -0.6, 0.72), Vector3(0.12, 0.18, 0.08), Color(0.97, 0.95, 0.88))  # upper teeth
 	# Army helmet in the winning side's colours (brown dies → green skull), tipped back a little.
-	var paint := Models.team_color(1 - team)
+	var paint := Models.team_color(1 - team if team < 2 else 0)
 	var helmet := Basis(Vector3.RIGHT, -0.18)
 	k.cylinder(Vector3(0, 0.55, -0.05), 1.15, 0.65, 0.75, 12, paint, helmet, paint.lightened(0.08))
 	k.cylinder(Vector3(0, 0.5, -0.05), 1.35, 1.3, 0.08, 12, paint.darkened(0.2), helmet)  # brim

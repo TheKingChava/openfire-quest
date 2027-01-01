@@ -1,0 +1,137 @@
+## Three and four player matches: the generated maps, and the real menu's host and guests in this one process, over
+## ENet: the lobby's colour picks (a taken one greyed and refused), the match with every player in their own seat and
+## colour, a guest leaving without ending it, and the first enemy flag brought home winning it.
+##   Godot --headless --path . --fixed-fps 60 -s tests/multi_match_test.gd
+extends "res://tests/test_base.gd"
+
+var _mains: Array = []
+var _sides: Array[Node] = []
+
+
+func _initialize() -> void:
+	seed(1996)
+	await process_frame
+	_maps()
+	await _match(4)
+	await _match(3)
+	_finish()
+
+
+func _maps() -> void:
+	for players in [3, 4]:
+		var bad := []
+		for s in range(1, 9):
+			var made := MapGenerator.make(s, 2, {"players": players})
+			if made == null or made.map.sides() != players:
+				bad.append(s)
+				continue
+			var back := RfmMap.parse(made.map.to_bytes())
+			if back == null or back.sides() != players or back.owners != made.map.owners:
+				bad.append(s)
+		_check(bad.is_empty(), "%d sides: seeds 1 to 8 make maps that keep their owners through a file (bad: %s)" % [players, bad])
+	_check(MapGenerator.options_from(MapGenerator.option_words({"players": 4})).get("players") == 4,
+		"a map's id keeps how many it is for")
+	_check(MapGenerator.make(5, 2, {"players": 2}).map.to_bytes() == MapGenerator.make(5, 2, {}).map.to_bytes(),
+		"two players get the same map as ever")
+
+
+func _wait(done: Callable) -> bool:
+	for i in 900:
+		if done.call():
+			return true
+		await process_frame
+	return false
+
+
+func _match(count: int) -> void:
+	var made := MapGenerator.make(7, 2, {"players": count})
+	var entry := {"id": "random:7:%dp" % count, "name": "Random map 7", "playerMode": "2player", "level": -1,
+		"path": "", "rfm": made.map}
+	for i in count:
+		var node := Node.new()
+		node.name = "Side%d" % i
+		root.add_child(node)
+		_sides.append(node)
+		set_multiplayer(SceneMultiplayer.new(), node.get_path())
+		var main: Node = load("res://scripts/main.gd").new()
+		node.add_child(main)
+		main._args["no-radio"] = "true"
+		_mains.append(main)
+	var host: Node = _mains[0]
+	var mine: int = TeamPalette.saved()[0]
+	var free: Array = range(TeamPalette.PRESETS.size()).filter(func(i: int) -> bool: return i != mine)
+	host._host(entry)
+	# One at a time, so the seats go in order.
+	var in_order := true
+	for i in range(1, count):
+		var guest: Node = _mains[i]
+		if i < count - 1:
+			guest._args["color"] = str(free[i - 1])
+		else:
+			guest._args["color"] = str(free[0])  # somebody's already
+		guest._join("127.0.0.1")
+		in_order = await _wait(func() -> bool: return host._lobby.guests.size() == i) and in_order
+		if i < count - 1:
+			in_order = await _wait(func() -> bool:
+				return host._lobby.guests.values().filter(func(g: Dictionary) -> bool: return g["color"] >= 0).size() == i) and in_order
+	_check(in_order and host._game == null, "%d players: they join the lobby, and it waits for the last colour" % count)
+	var last: Node = _mains[count - 1]
+	var chip_name := "Colour%d" % free[0]
+	var shown := await _wait(func() -> bool:
+		return last._screen != null and last._screen.find_child(chip_name, true, false) != null)
+	var taken: Chip = last._screen.find_child(chip_name, true, false) if shown else null
+	var open: Chip = last._screen.find_child("Colour%d" % free[count - 2], true, false) if shown else null
+	_check(taken != null and taken.disabled and open != null and not open.disabled,
+		"%d players: a colour somebody has is greyed out, a free one isn't" % count)
+	last._lobby.net_pick.rpc_id(1, mine, "Late")
+	for i in 20:
+		await process_frame
+	_check(host._game == null, "%d players: the host's colour can't be picked again" % count)
+	last._lobby.net_pick.rpc_id(1, free[count - 2], "Late")
+	var started := await _wait(func() -> bool:
+		return host._game != null and host._game.net_ready and _mains.all(func(m: Node) -> bool: return m._game != null))
+	_check(started, "%d players: the match starts once everyone has a colour" % count)
+	if not started:
+		await _close()
+		return
+	var seated := true
+	for i in count:
+		var game: Game = _mains[i]._game
+		seated = seated and game.seats.size() == count and game.names.size() == count and game.fog_of_war == false
+		if i > 0:
+			seated = seated and game.local_slot == i and game.seats[i].local
+	_check(seated, "%d players: every computer has every seat, its own as the local one, and fog off" % count)
+	var game: Game = host._game
+	game.turrets._turrets.clear()
+	game.hazards.set_physics_process(false)
+	game.troops.set_physics_process(false)
+
+	var gone: Node = _mains[1]
+	gone._close_peer()
+	var out := await _wait(func() -> bool: return game.seats[1].out)
+	_check(out and game.result < 0, "%d players: one leaving is out and the others play on" % count)
+
+	var winner: Game.Seat = game.seats[2]
+	game.deploy(winner, "jeep")
+	var up := await _wait(func() -> bool: return winner.vehicle != null)
+	if up:
+		winner.vehicle.carrying_flag = true
+		game._return_to_pool(winner)
+	var told := await _wait(func() -> bool:
+		return range(2, count).all(func(i: int) -> bool: return _mains[i]._game.result == winner.team))
+	_check(up and game.result == winner.team and told, "%d players: the first enemy flag home wins, on every screen" % count)
+	await _close()
+
+
+func _close() -> void:
+	for main: Node in _mains:
+		if main._game:
+			main._game.free()
+			main._game = null
+		main._close_peer()
+	for node in _sides:
+		node.queue_free()
+	_sides.clear()
+	_mains.clear()
+	for i in 10:
+		await process_frame
