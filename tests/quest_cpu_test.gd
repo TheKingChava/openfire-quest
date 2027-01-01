@@ -15,6 +15,8 @@ func _initialize() -> void:
 	Progress._data["settings"].erase("ceasefire_min")
 	var saved_fog: Variant = Progress.setting("fog_of_war", false)
 	Progress._data["settings"].erase("fog_of_war")
+	var saved_resolution: Variant = Progress.setting(QuestTabletop.RESOLUTION_SETTING, 1.0)
+	Progress._data["settings"].erase(QuestTabletop.RESOLUTION_SETTING)
 	main = load("res://scripts/main.gd").new()
 	controls = QuestTabletop.new()
 	controls.process_mode = Node.PROCESS_MODE_DISABLED
@@ -24,12 +26,15 @@ func _initialize() -> void:
 	root.add_child(main)
 	await process_frame
 	await process_frame
+	root.size = Vector2i(1280, 720)
+	await process_frame
 	_check(main.call("_display_version") == "0.2.1" and Updater.current_version() == ProjectSettings.get_setting("application/config/version"),
 		"Quest displays its build version without changing the existing network compatibility version")
 	main.call("_choose_map", Game.Mode.SOLO)
 	await process_frame
 	await process_frame
 	_check(_ceasefire_chip(0) == null, "training has no computer ceasefire choices")
+	_check_mode_layout("Mode: Training")
 	var map_row := _find(main, func(n: Node) -> bool: return n is MenuParts.ListRow) as MenuParts.ListRow
 	_check(map_row != null, "map choices exist")
 	if map_row:
@@ -49,7 +54,7 @@ func _initialize() -> void:
 	main.call("_choose_map", Game.Mode.SOLO)
 	await process_frame
 	await process_frame
-	_check(_plate("VS COMPUTER") != null and _plate("ONLINE") != null, "training retains online and offers the computer")
+	_check(_plate("SWITCH TO VS COMPUTER") != null and _plate("ONLINE") != null, "training retains online and offers the computer")
 	var training_entry: Dictionary = main.get("_selected")
 	_check(main.call("_start", training_entry, Game.Mode.SOLO), "Training starts with its selected fog setting")
 	var training_game := main.get("_game") as Game
@@ -91,8 +96,9 @@ func _initialize() -> void:
 	main.call("_choose_map", Game.Mode.SOLO)
 	await process_frame
 	await process_frame
-	await _click(_plate("VS COMPUTER"))
-	_check(_plate("TRAINING") != null and _plate("ONLINE") != null, "computer screen retains training and online")
+	await _click(_plate("SWITCH TO VS COMPUTER"))
+	_check_mode_layout("Mode: Vs computer")
+	_check(_plate("SWITCH TO TRAINING") != null and _plate("ONLINE") != null, "computer screen retains training and online")
 	_check(_ceasefire_chip(0) != null and _ceasefire_chip(0).button_pressed,
 		"ceasefire defaults to Off when no setting was saved")
 	var selected: Dictionary = main.get("_selected")
@@ -125,9 +131,10 @@ func _initialize() -> void:
 	Progress._loaded = false
 	Progress._data = {}
 	_check(int(Progress.setting("ceasefire_min", -1)) == 10, "ceasefire choice survives a settings reload")
-	await _click(_plate("TRAINING"))
-	_check(_plate("VS COMPUTER") != null, "training returns to solo selection")
-	await _click(_plate("VS COMPUTER"))
+	await _click(_plate("SWITCH TO TRAINING"))
+	_check(_plate("SWITCH TO VS COMPUTER") != null, "training returns to solo selection")
+	_check_mode_layout("Mode: Training")
+	await _click(_plate("SWITCH TO VS COMPUTER"))
 	_check(_chip(2).button_pressed, "computer skill persists after leaving the screen")
 	_check(_ceasefire_chip(4).button_pressed, "ceasefire choice persists after leaving the screen")
 
@@ -227,6 +234,26 @@ func _initialize() -> void:
 		"no two-player campaign entries falls back to a two-player random map")
 	Progress.set_setting("ai_difficulty", saved_skill)
 	Progress.set_setting(OriginalArt.SETTING, saved_graphics)
+	main.call("_show_settings", "screen")
+	await process_frame
+	await process_frame
+	_check(is_equal_approx(QuestTabletop.resolution_scale(), 1.0)
+		and is_equal_approx(controls.eye_resolution_multiplier(false), QuestTabletop.EYE_RESOLUTION),
+		"standard Quest resolution preserves the existing eye-buffer size")
+	for i in QuestTabletop.RESOLUTION_SCALES.size():
+		var resolution_chip := _find(main, func(n: Node) -> bool:
+			return n is Chip and n.get_meta("focus_key", "") == "scale:%d" % i) as Chip
+		_check(resolution_chip != null and not resolution_chip.disabled, "Quest resolution option %d is available" % i)
+		await _click(resolution_chip)
+		var factor: float = QuestTabletop.RESOLUTION_SCALES[i]
+		_check(is_equal_approx(QuestTabletop.resolution_scale(), factor)
+			and is_equal_approx(controls.eye_resolution_multiplier(false), QuestTabletop.EYE_RESOLUTION * factor)
+			and is_equal_approx(controls.eye_resolution_multiplier(true), QuestTabletop.ORIGINAL_EYE_RESOLUTION * factor),
+			"Quest resolution %d%% adjusts both graphics modes relative to their standard eye buffers" % roundi(factor * 100))
+	Progress._loaded = false
+	Progress._data = {}
+	_check(is_equal_approx(QuestTabletop.resolution_scale(), 2.0), "Quest resolution survives a settings reload")
+	Progress.set_setting(QuestTabletop.RESOLUTION_SETTING, saved_resolution)
 	Progress.set_setting("ceasefire_min", saved_ceasefire)
 	Progress.set_setting("fog_of_war", saved_fog)
 	main.queue_free()
@@ -236,6 +263,21 @@ func _initialize() -> void:
 
 func _plate(text: String) -> SteelPlate:
 	return _find(main, func(n: Node) -> bool: return n is SteelPlate and n.label == text) as SteelPlate
+
+
+func _check_mode_layout(expected: String) -> void:
+	var mode_label := _find(main, func(n: Node) -> bool: return n is Label and n.name == "MatchMode") as Label
+	var all := _find(main, func(n: Node) -> bool: return n is Chip and n.get_meta("focus_key", "") == "all-levels") as Chip
+	var tabs := _find(main, func(n: Node) -> bool: return n is ScrollContainer and n.name == "LevelTabs") as ScrollContainer
+	var screen := Rect2(Vector2.ZERO, Vector2(1280, 720))
+	_check(mode_label != null and mode_label.text == expected.to_upper() and screen.encloses(mode_label.get_global_rect()),
+		"the current mode is explicitly visible: " + expected)
+	_check(all != null and tabs != null and screen.encloses(all.get_global_rect())
+		and not all.get_global_rect().intersects(tabs.get_global_rect()),
+		"All Levels is fully on-screen and separate from the scrolling level tabs")
+	var plates := (main.get("_screen") as Control).find_children("*", "SteelPlate", true, false)
+	_check(plates.all(func(p: Node) -> bool: return screen.encloses((p as Control).get_global_rect())),
+		"mode switching and other action buttons remain fully on-screen")
 
 
 func _chip(index: int) -> Chip:
@@ -266,6 +308,13 @@ func _click(button: BaseButton) -> void:
 	if button == null:
 		_check(false, "button to click exists")
 		return
+	var ancestor := button.get_parent()
+	while ancestor:
+		if ancestor is ScrollContainer:
+			ancestor.ensure_control_visible(button)
+		ancestor = ancestor.get_parent()
+	await process_frame
+	await process_frame
 	controls._pointed = button.get_global_rect().get_center()
 	controls._click(MOUSE_BUTTON_LEFT, true)
 	controls._click(MOUSE_BUTTON_LEFT, false)

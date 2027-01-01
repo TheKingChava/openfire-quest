@@ -119,7 +119,22 @@ func _initialize() -> void:
 	tabletop.move_table(PackedVector3Array([a * Vector3(0.5, 1, 1), b * Vector3(0.5, 1, 1)]))
 	tabletop.position_panel(head)
 	_check(is_equal_approx(tabletop._panel.basis.x.length(), panel_scale * 0.5), "resizing the map resizes the attached menu by the same factor")
+	tabletop.move_table(PackedVector3Array())
 	tabletop.move_table(PackedVector3Array([a, b]))
+	var before_rotation := tabletop._panel.transform
+	tabletop.move_table(PackedVector3Array([Vector3(0, 1, 0.2), Vector3(0, 1, -0.2)]))
+	tabletop.position_panel(head)
+	_check(tabletop._panel.transform.is_equal_approx(before_rotation),
+		"manual map rotation leaves the menu in its existing position and orientation")
+	tabletop.move_table(PackedVector3Array())
+	tabletop.move_table(PackedVector3Array([a]))
+	var before_drag := tabletop._panel.transform
+	var drag := Vector3(0.2, 0.1, -0.3)
+	tabletop.move_table(PackedVector3Array([a + drag]))
+	tabletop.position_panel(head)
+	_check(tabletop._panel.position.is_equal_approx(before_drag.origin + drag)
+		and tabletop._panel.basis.is_equal_approx(before_drag.basis),
+		"dragging after a manual rotation still translates the menu without changing its orientation")
 	tabletop.move_table(PackedVector3Array())
 	tabletop._panel.free()
 	tabletop._panel = null
@@ -133,6 +148,18 @@ func _initialize() -> void:
 	game.free()
 	next_game.free()
 	tabletop.free()
+	var warm_controls := Tabletop.new()
+	root.add_child(warm_controls)
+	warm_controls._camera = XRCamera3D.new()
+	warm_controls.add_child(warm_controls._camera)
+	warm_controls.warm_up()
+	await process_frame
+	var warmups := warm_controls.get_children().filter(func(n: Node) -> bool: return n is ShaderWarmup)
+	_check(warmups.size() == 1 and (warmups[0] as SubViewport).own_world_3d
+		and (warmups[0] as SubViewport).render_target_update_mode == SubViewport.UPDATE_ALWAYS
+		and warm_controls._camera.get_child_count() == 0,
+		"shader warm-up renders offscreen in its own world without objects attached to the headset camera")
+	warm_controls.free()
 	for yaw: float in [0.0, PI / 2, PI, -PI / 2]:
 		var spawn_controls := Tabletop.new()
 		var spawn_game := Node3D.new()

@@ -23,6 +23,7 @@ static func make_sides(seed_value: int, a_sides: int, options: Dictionary) -> Ma
 		g.sides = a_sides
 		g._solo = true  # nothing is mirrored: every side's piece is put down by itself
 		g.want_size = clampi(int(options.get("size", -1)), -1, Size.LARGE)
+		g.want_shape = clampi(int(options.get("shape", -1)), -1, Shape.ATOLL)
 		g.defences = clampi(int(options.get("defences", Defences.NORMAL)), Defences.LIGHT, Defences.HEAVY)
 		g.fleet = clampi(int(options.get("fleet", Fleet.STANDARD)), Fleet.SMALL, Fleet.LARGE)
 		g.helicopters = bool(options.get("helicopters", true))
@@ -35,7 +36,7 @@ static func make_sides(seed_value: int, a_sides: int, options: Dictionary) -> Ma
 
 
 func describe() -> String:
-	return "%s %d-sided, %d bases" % [SIZE_NAMES[size], sides, bases]
+	return "%s %s, %d sides, %d bases" % [SIZE_NAMES[size], SHAPE_NAMES[shape], sides, bases]
 
 
 func _build(s: int) -> RfmMap:
@@ -50,7 +51,9 @@ func _build(s: int) -> RfmMap:
 	size = Size.SMALL if roll < 0.3 else (Size.MEDIUM if roll < 0.7 else Size.LARGE)
 	if want_size >= 0:
 		size = want_size as Size
-	shape = Shape.ISLAND
+	shape = (want_shape if want_shape >= 0 else _rng.randi_range(Shape.ISLAND, Shape.ATOLL)) as Shape
+	if not fits(size, shape):
+		size = Size.MEDIUM
 	_angle = _rng.randf() * TAU
 	_radius = _rng.randf_range(RADIUS[size][0], RADIUS[size][1])
 	if not _place_bases():
@@ -140,7 +143,7 @@ func _place_bases() -> bool:
 				placed = _room(group)
 			else:
 				for at_try in 60:
-					var r := _radius * _rng.randf_range(0.35, 1.25)
+					var r := _radius * _rng.randf_range(0.8 if shape in [Shape.ATOLL, Shape.BEND] else 0.35, 1.25)
 					var turn := _rng.randf_range(-PI, PI) / sides
 					for i in sides:
 						group[i].at = Vector2i(_polar(i, r, turn).floor()) - group[i].size / 2
@@ -179,12 +182,39 @@ func _room(group: Array[MapBase]) -> bool:
 ## side's share of the circle.
 func _shape_land() -> void:
 	var middle := _centre()
-	_stretches = [[middle, middle, _rng.randf_range(11.0, 15.0)]]
+	_stretches = []
 	var spoke := _rng.randf_range(9.0, 13.0)
 	var ring := _rng.randf_range(5.0, 7.0)
-	for i in sides:
-		_stretches.append([middle, Vector2(_bunkers[i]), spoke])
-		_stretches.append([Vector2(_bunkers[i]), Vector2(_bunkers[(i + 1) % sides]), ring])
+	match shape:
+		Shape.ISLAND:
+			_stretches.append([middle, middle, _rng.randf_range(11.0, 15.0)])
+			for i in sides:
+				_stretches.append([middle, Vector2(_bunkers[i]), spoke])
+				_stretches.append([Vector2(_bunkers[i]), Vector2(_bunkers[(i + 1) % sides]), ring])
+		Shape.ISTHMUS:
+			var neck := _rng.randf_range(3.5, 5.5)
+			_stretches.append([middle, middle, 9.0])
+			for i in sides:
+				var home := Vector2(_bunkers[i])
+				_stretches.append([home, home, spoke])
+				_stretches.append([middle, home, neck])
+		Shape.BEND:
+			_stretches.append([middle, middle, 9.0])
+			var swing := _radius * _rng.randf_range(0.3, 0.45)
+			for i in sides:
+				var home := Vector2(_bunkers[i])
+				var tangent := (home - middle).normalized().orthogonal()
+				var previous := middle
+				for step in range(1, 13):
+					var t := step / 12.0
+					var point := middle.lerp(home, t) + tangent * swing * _arch(t)
+					_stretches.append([previous, point, 7.0])
+					previous = point
+		Shape.ATOLL:
+			for step in 36:
+				var a := middle + Vector2.from_angle(_angle + TAU * step / 36.0) * _radius
+				var b := middle + Vector2.from_angle(_angle + TAU * (step + 1) / 36.0) * _radius
+				_stretches.append([a, b, ring])
 	for group in _groups:
 		var reach := _rng.randf_range(4.0, 7.0)
 		for i in sides:

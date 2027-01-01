@@ -22,6 +22,8 @@ const REVERSE_START := deg_to_rad(150.0)
 const REVERSE_KEEP := deg_to_rad(120.0)
 const EYE_RESOLUTION := 1.15
 const ORIGINAL_EYE_RESOLUTION := 1.30
+const RESOLUTION_SETTING := "quest_render_scale"
+const RESOLUTION_SCALES := [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0]
 const CHASE_SCALE := 0.25
 ## Startup panel width; during a match its full width matches the map's long edge.
 const PANEL_WIDTH := 1.2
@@ -79,6 +81,10 @@ var _grab_angle := 0.0
 var _table_start := Vector3.ZERO
 var _zoom_start := 1.0
 var _yaw_start := 0.0
+var _dock_frame_locked := false
+var _dock_frame_override := Transform3D.IDENTITY
+var _dock_frame_start := Transform3D.IDENTITY
+var _dock_scale_start := 1.0
 
 
 func initialize(viewport: Viewport, original: bool = false) -> bool:
@@ -152,18 +158,44 @@ func initialize(viewport: Viewport, original: bool = false) -> bool:
 	return true
 
 
+static func resolution_scale() -> float:
+	return clampf(float(Progress.setting(RESOLUTION_SETTING, 1.0)), 0.5, 2.0)
+
+
+func set_resolution_scale(value: float) -> void:
+	Progress.set_setting(RESOLUTION_SETTING, clampf(value, 0.5, 2.0))
+	set_eye_resolution(OriginalArt.wanted())
+
+
+func eye_resolution_multiplier(original: bool) -> float:
+	return (ORIGINAL_EYE_RESOLUTION if original else EYE_RESOLUTION) * resolution_scale()
+
+
 func set_eye_resolution(original: bool) -> void:
 	var xr := XRServer.find_interface("OpenXR")
 	if xr is OpenXRInterface:
-		var multiplier := ORIGINAL_EYE_RESOLUTION if original else EYE_RESOLUTION
+		var multiplier := eye_resolution_multiplier(original)
 		if not is_equal_approx(xr.render_target_size_multiplier, multiplier):
 			xr.render_target_size_multiplier = multiplier
-			if xr.is_initialized():
-				print("Quest eye buffer: ", xr.get_render_target_size(), " (", multiplier, "x)")
+			if xr.is_initialized() and is_inside_tree():
+				_report_eye_resolution(xr, multiplier)
+
+
+func _report_eye_resolution(xr: OpenXRInterface, multiplier: float) -> void:
+	await get_tree().process_frame
+	await get_tree().process_frame
+	if not xr.is_initialized() or not is_equal_approx(xr.render_target_size_multiplier, multiplier):
+		return
+	var requested := xr.get_recommended_target_size()
+	var actual := xr.get_render_target_size()
+	print("Quest eye buffer: ", actual, "; requested ", requested, " (", multiplier, "x)")
+	if actual.distance_to(requested) > 2.0:
+		push_warning("Quest runtime has not supplied the requested eye resolution: %s instead of %s. Try a lower 3D resolution." % [actual, requested])
 
 
 func place_game(game: Node3D) -> void:
 	_game = game
+	_dock_frame_locked = false
 	_grip_count = 0
 	_dock_edge = Vector3.ZERO
 	_update_view(0.0)
@@ -171,25 +203,19 @@ func place_game(game: Node3D) -> void:
 	_apply()
 
 
-## Draws one of everything a fight shows, tiny, in front of the eyes, once: the headset builds its own shaders (both eyes
-## at once), which otherwise happened on the first shot.
+## Prewarms gameplay materials in an isolated viewport, never in the tracked headset view.
 func warm_up() -> void:
 	if _warmed or _camera == null:
 		return
 	_warmed = true
-	var holder := Node3D.new()
-	_camera.add_child(holder)
-	holder.position = Vector3(0, 0, -1)
-	holder.scale = Vector3.ONE * 0.003
-	var fx := Fx.new()
-	holder.add_child(fx)
-	ShaderWarmup.stock(holder, Vector3.ZERO)
-	ShaderWarmup.burst(fx, Vector3.ZERO)
-	get_tree().create_timer(ShaderWarmup.SECONDS).timeout.connect(holder.queue_free)
+	var warmup := ShaderWarmup.new()
+	warmup.own_world_3d = true
+	add_child(warmup)
 
 
 ## Keep full-map docking separate from the playable islands' placement; neither depends on exploration.
 func frame_map(land: AABB, playable: AABB = AABB()) -> void:
+	_dock_frame_locked = false
 	_map_center = Vector3(land.get_center().x, 0.0, land.get_center().z)
 	_map_half = land.size * 0.5
 	_map_extent = maxf(maxf(land.size.x, land.size.z), 1.0)
@@ -317,6 +343,7 @@ func spawn_from_head(head: Transform3D) -> void:
 	_table_position = head.origin + forward * distance
 	_table_position.y = head.origin.y - 0.65
 	_yaw = atan2(-forward.x, -forward.z)
+	_dock_frame_locked = false
 	_needs_spawn = false
 	_dock_edge = Vector3.ZERO
 	_apply()
@@ -380,6 +407,8 @@ func move_table(hands: PackedVector3Array) -> void:
 		_table_start = _table_position
 		_zoom_start = _zoom
 		_yaw_start = _yaw
+		_dock_frame_start = _table_frame()
+		_dock_scale_start = _panel_scale()
 		return
 	var factor := 1.0
 	var turn := 0.0
@@ -389,6 +418,10 @@ func move_table(hands: PackedVector3Array) -> void:
 	_zoom = _zoom_start * factor
 	_yaw = wrapf(_yaw_start + turn, -PI, PI)
 	_table_position = mid + Basis(Vector3.UP, turn) * (_table_start - _grab_mid) * factor
+	var dock_center := mid + (_dock_frame_start * _playable_center - _grab_mid) * factor
+	var dock_basis := _dock_frame_start.basis.scaled(Vector3.ONE * (_panel_scale() / _dock_scale_start))
+	_dock_frame_override = Transform3D(dock_basis, dock_center - dock_basis * _playable_center)
+	_dock_frame_locked = true
 	_apply()
 
 
@@ -412,6 +445,8 @@ func _panel_scale() -> float:
 
 ## Where the map would lie unpanned: the docked screen stays put while "Keep vehicle centered" moves the map.
 func _table_frame() -> Transform3D:
+	if _dock_frame_locked and not _chasing:
+		return _dock_frame_override
 	var frame := _game.transform
 	if not _chasing:
 		frame.origin += frame.basis * (_follow_at - _playable_center)

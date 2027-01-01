@@ -51,6 +51,15 @@ func _maps() -> void:
 		"a map's id keeps how many it is for")
 	_check(MapGenerator.make(5, 2, {"players": 2}).map.to_bytes() == MapGenerator.make(5, 2, {}).map.to_bytes(),
 		"two players get the same map as ever")
+	for players in [3, 4]:
+		var maps := {}
+		for shape in MapGenerator.Shape.values():
+			var made := MapGenerator.make(7, 2, {"players": players, "shape": shape, "size": MapGenerator.Size.MEDIUM})
+			_check(made != null and made.shape == shape and made.map.sides() == players,
+				"%d-player generator produces a playable %s when selected" % [players, MapGenerator.SHAPE_NAMES[shape]])
+			if made:
+				maps[OnlineMatch.sha256(made.map.to_bytes())] = true
+		_check(maps.size() == 4, "%d-player shape choices produce different battlefields" % players)
 	_test_owned_fog()
 
 
@@ -134,6 +143,14 @@ func _match(count: int) -> void:
 		and _find(host, func(n: Node) -> bool: return n is Chip and n.get_meta("focus_key", "") == "level:1") == null,
 		"%d-player host has dedicated generated-map choices, not campaign maps" % count)
 	var begin := _find(host, func(n: Node) -> bool: return n is SteelPlate and n.label == "HOST GAME") as SteelPlate
+	var shape_choice := _find(host, func(n: Node) -> bool:
+		return n is Chip and n.get_meta("focus_key", "") == "shape:4") as Chip
+	_check(shape_choice != null and not shape_choice.disabled, "%d-player host can choose an atoll shape" % count)
+	if shape_choice:
+		shape_choice.pressed.emit()
+		_check((host._selected["rfm"] as RfmMap).sides() == count and str(host._selected["id"]).contains("atoll"),
+			"%d-player host regenerates its map using the selected shape" % count)
+	begin = _find(host, func(n: Node) -> bool: return n is SteelPlate and n.label == "HOST GAME") as SteelPlate
 	begin.pressed.emit()
 	# One at a time, so the seats go in order.
 	var in_order := true

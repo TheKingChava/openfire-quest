@@ -103,6 +103,8 @@ Controller models: [WebXR Input Profiles](../assets/quest_controls_license.txt),
 1. Start a Training game and select a map and vehicle. The playable island appears in front of you; your real table is
    visible through passthrough. It starts halfway through the zoom range. Hold a grip to move it, or both grips to
    resize and rotate it.
+   Rotating the map by hand leaves the in-game menu in its existing room position and orientation; moving and resizing
+   the tabletop still carries the menu.
 2. Explore the island (with fog of war on, explore to reveal it). Find the enemy flag by destroying its flag building,
    collect the flag with the jeep, and drive the jeep back to your base.
 3. Click the right stick while driving for chase view. Click again to return to the tabletop. Your head can look around.
@@ -113,14 +115,20 @@ Controller models: [WebXR Input Profiles](../assets/quest_controls_license.txt),
    graphics. The player's chosen team colour applies to their units. In **Configure → Screen**, turn on
    **Keep vehicle centered** to have the tabletop slide so your vehicle stays in the middle (it never turns or resizes
    the map). It follows only in tabletop view; after death it centers on your spawn until the next vehicle drives out.
+   **3D resolution** adjusts the actual headset eye buffers from **50%** to **200%**; **100%** preserves the existing
+   resolution for your selected graphics mode. Changes apply immediately and are saved. At 200% each dimension doubles,
+   so four times as many pixels are rendered: expect more GPU load and memory use. Lower it if performance suffers.
+   **Vertical sync** controls the Android window only; headset frame timing is synchronized by the OpenXR compositor,
+   not that toggle. Startup shader warm-up now renders in an isolated offscreen world, never in front of your eyes;
+   stereo-specific pipelines may still compile when first used on the headset.
 
 **Fog of war** is a choice on the mission screen, **Off** by default. It applies to Training, Tournament, computer and
 online matches (online, the host's choice applies to everyone). With it off, everyone sees the whole map, including the
 computer. When on, each player always sees their full base and game objects in their own colour.
 Ground and roads between your base's coloured structures are revealed too; enemy structures remain concealed.
 
-To play against the computer, choose **Vs computer** on the mission screen, select its skill and a two-player map,
-then choose **Start**. Choose **Training** to return to solo maps. With fog of war on, your units reveal the map as you
+To play against the computer, choose **Switch to vs computer** on the mission screen, select its skill and a two-player map,
+then choose **Start**. The mode label shows the current mode; **Switch to training** returns to solo maps. With fog of war on, your units reveal the map as you
 explore and the computer has its own persistent exploration, with 50% wider sight: 12 tiles around its home and ground
 vehicles, 16.5 around its helicopter. It scouts unexplored ground and searches discovered flag buildings; it cannot
 target your vehicle or flag on ground it has not explored. Your sight range is unchanged.
@@ -133,7 +141,8 @@ fleet ends the match but does not count toward map completion.
 ## Internet multiplayer
 
 On **Online → Host a game**, choose **2**, **3**, or **4** players. Three- and four-player matches have their own
-generated-map setup rather than campaign maps. Guests use the same **Join game** code/address or network list, then
+generated-map setup rather than campaign maps, with selectable island, isthmus, bend and atoll shapes.
+Guests use the same **Join game** code/address or network list, then
 pick a free colour; the match starts once all players are ready. The first to bring any enemy flag home wins.
 
 On the mission screen choose **Online**, then Host or Join and use the six-letter code. Each player needs a compatible

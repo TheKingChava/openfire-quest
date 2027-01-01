@@ -1158,8 +1158,22 @@ func _choose_map(mode: int) -> void:
 	# The tabs: ★ random, the levels (locked ones greyed), Add-ons.
 	var tabs := HBoxContainer.new()
 	tabs.add_theme_constant_override("separation", 6)
-	tabs.position = Vector2(MenuParts.SIDE, MenuParts.TABS_Y)
-	_screen.add_child(tabs)
+	if _quest_tabletop:
+		var mode_label := Kit.heading("Mode: " + ("Vs computer" if mode == Game.Mode.VS_CPU else MODE_TITLES.get(mode, "Match")), 18)
+		mode_label.name = "MatchMode"
+		mode_label.position = Vector2(MenuParts.SIDE, 4)
+		_screen.add_child(mode_label)
+		var tab_scroll := ScrollContainer.new()
+		tab_scroll.name = "LevelTabs"
+		tab_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		tab_scroll.follow_focus = true
+		var reserved := 220.0 if OS.is_debug_build() and not generated_lobby else MenuParts.SIDE
+		MenuParts.anchor(tab_scroll, 0, 0, 1, 0, MenuParts.SIDE, MenuParts.TABS_Y, -reserved, MenuParts.TOP - 12)
+		_screen.add_child(tab_scroll)
+		tab_scroll.add_child(tabs)
+	else:
+		tabs.position = Vector2(MenuParts.SIDE, MenuParts.TABS_Y)
+		_screen.add_child(tabs)
 	var open_tabs: Array[int] = []
 	var group := ButtonGroup.new()
 	var all_tabs: Array[int] = [RANDOM_LEVEL]
@@ -1213,7 +1227,7 @@ func _choose_map(mode: int) -> void:
 			Progress.set_unlock_all(on)
 			_focus_after = "all-levels"
 			_choose_map(mode))
-		MenuParts.anchor(all, 1, 0, 1, 0, -150, MenuParts.TABS_Y, -MenuParts.SIDE, MenuParts.TABS_Y + 36)
+		MenuParts.anchor(all, 1, 0, 1, 0, -200 if _quest_tabletop else -150, MenuParts.TABS_Y, -MenuParts.SIDE, MenuParts.TABS_Y + 36)
 		_screen.add_child(all)
 
 	var entries: Array = _maps.filter(func(m) -> bool: return m["playerMode"] == player_mode and int(m["level"]) == _level)
@@ -1329,10 +1343,6 @@ func _choose_map(mode: int) -> void:
 			if players > 2:
 				multi_row.add_child(option_set.call("fog", "Fog of war", ["Off", "On"], int(bool(Progress.setting("fog_of_war", false))),
 					func(i: int) -> void: Progress.set_setting("fog_of_war", i == 1), "Fog of war · on: enemies show only where you've looked"))
-				for chip: Chip in (shape_set.get_child(1)).get_children():
-					chip.disabled = true
-					chip.focus_mode = Control.FOCUS_NONE
-					chip.tooltip_text = "Three and four player maps are always one island"
 			rows.add_child(_gap(4))
 			rows.add_child(multi_row)
 		rows.add_child(_gap(8))
@@ -1434,9 +1444,9 @@ func _choose_map(mode: int) -> void:
 			_plate(bar, "Back", _show_online, "Back · online")
 		else:
 			if mode == Game.Mode.SOLO:
-				_plate(bar, "Vs computer", func() -> void: _choose_map(Game.Mode.VS_CPU), "Vs computer · choose a two-player map and skill")
+				_plate(bar, "Switch to vs computer", func() -> void: _choose_map(Game.Mode.VS_CPU), "Switch to vs computer · choose a two-player map and skill")
 			elif mode == Game.Mode.VS_CPU:
-				_plate(bar, "Training", func() -> void: _choose_map(Game.Mode.SOLO), "Training · return to solo maps")
+				_plate(bar, "Switch to training", func() -> void: _choose_map(Game.Mode.SOLO), "Switch to training · return to solo maps")
 			_plate(bar, "Online", _show_online, "Online · host or join another Quest")
 		if _quest_update and not _quest_update.release.is_empty() and not host:
 			_plate(bar, "Update", _show_quest_update, "Update · Open Fire %s is out" % _quest_update.release["version"])
@@ -2136,16 +2146,26 @@ func _build_display(v: VBoxContainer) -> void:
 	if not _quest_tabletop:  # the headset has no window to set
 		_build_window_settings(v, root)
 	var nearest := 0
-	for i in Display.SCALES.size():
-		if absf(Display.SCALES[i] - Display.render_scale()) < absf(Display.SCALES[nearest] - Display.render_scale()):
+	var resolution_scales: Array = QuestTabletop.RESOLUTION_SCALES if _quest_tabletop else Display.SCALES
+	var resolution := QuestTabletop.resolution_scale() if _quest_tabletop else Display.render_scale()
+	for i in resolution_scales.size():
+		if absf(resolution_scales[i] - resolution) < absf(resolution_scales[nearest] - resolution):
 			nearest = i
-	_setting(v, "3D resolution", MenuParts.chips(Display.SCALES.map(func(f: float) -> String: return "%d%%" % roundi(f * 100.0)), nearest,
-		func(i: int) -> void: Display.set_render_scale(Display.SCALES[i], root), 16, "scale"),
-		"Below 100% draws the battlefield smaller and stretches it: for slower machines.")
+	_setting(v, "3D resolution", MenuParts.chips(resolution_scales.map(func(f: float) -> String: return "%d%%" % roundi(f * 100.0)), nearest,
+		func(i: int) -> void:
+			if _quest_tabletop:
+				_quest_tabletop.set_resolution_scale(resolution_scales[i])
+			else:
+				Display.set_render_scale(resolution_scales[i], root),
+		16, "scale"),
+		"Headset eye resolution: 100% is standard. 200% doubles width and height (4× pixels); higher settings need more GPU time and memory."
+		if _quest_tabletop else "Below 100% draws the battlefield smaller and stretches it: for slower machines.")
 	_setting(v, "Shadows", MenuParts.chips(Display.SHADOWS.map(func(s: String) -> String: return Display.SHADOW_NAMES[s]),
 		Display.SHADOWS.find(Display.shadows()), func(i: int) -> void: Display.set_shadows(Display.SHADOWS[i], root), 16, "shadows"),
 		"Medium and Low draw them more simply, Low without the shade in corners: for slower machines.")
-	_setting(v, "Vertical sync", _on_off(Display.vsync(), func(on: bool) -> void: Display.set_vsync(on, root), "vsync"))
+	_setting(v, "Vertical sync", _on_off(Display.vsync(), func(on: bool) -> void: Display.set_vsync(on, root), "vsync"),
+		"Controls the Android window, not headset timing. OpenXR synchronizes frames with the Quest compositor."
+		if _quest_tabletop else "")
 	if _quest_tabletop:
 		_setting(v, "Keep vehicle centered", _on_off(bool(Progress.setting(QuestTabletop.FOLLOW_SETTING, false)),
 			func(on: bool) -> void: Progress.set_setting(QuestTabletop.FOLLOW_SETTING, on), "follow"),
