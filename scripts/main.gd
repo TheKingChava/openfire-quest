@@ -2163,9 +2163,8 @@ func _build_display(v: VBoxContainer) -> void:
 	_setting(v, "Shadows", MenuParts.chips(Display.SHADOWS.map(func(s: String) -> String: return Display.SHADOW_NAMES[s]),
 		Display.SHADOWS.find(Display.shadows()), func(i: int) -> void: Display.set_shadows(Display.SHADOWS[i], root), 16, "shadows"),
 		"Medium and Low draw them more simply, Low without the shade in corners: for slower machines.")
-	_setting(v, "Vertical sync", _on_off(Display.vsync(), func(on: bool) -> void: Display.set_vsync(on, root), "vsync"),
-		"Controls the Android window, not headset timing. OpenXR synchronizes frames with the Quest compositor."
-		if _quest_tabletop else "")
+	if not _quest_tabletop:
+		_setting(v, "Vertical sync", _on_off(Display.vsync(), func(on: bool) -> void: Display.set_vsync(on, root), "vsync"))
 	if _quest_tabletop:
 		_setting(v, "Keep vehicle centered", _on_off(bool(Progress.setting(QuestTabletop.FOLLOW_SETTING, false)),
 			func(on: bool) -> void: Progress.set_setting(QuestTabletop.FOLLOW_SETTING, on), "follow"),

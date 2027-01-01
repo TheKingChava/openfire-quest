@@ -237,6 +237,9 @@ func _initialize() -> void:
 	main.call("_show_settings", "screen")
 	await process_frame
 	await process_frame
+	_check(_find(main, func(n: Node) -> bool:
+		return n is Chip and str(n.get_meta("focus_key", "")).begins_with("vsync:")) == null,
+		"Quest settings do not offer VSync")
 	_check(is_equal_approx(QuestTabletop.resolution_scale(), 1.0)
 		and is_equal_approx(controls.eye_resolution_multiplier(false), QuestTabletop.EYE_RESOLUTION),
 		"standard Quest resolution preserves the existing eye-buffer size")
@@ -253,6 +256,15 @@ func _initialize() -> void:
 	Progress._loaded = false
 	Progress._data = {}
 	_check(is_equal_approx(QuestTabletop.resolution_scale(), 2.0), "Quest resolution survives a settings reload")
+	var desktop_settings := VBoxContainer.new()
+	main.add_child(desktop_settings)
+	main.set("_quest_tabletop", null)
+	main.call("_build_display", desktop_settings)
+	_check(_find(desktop_settings, func(n: Node) -> bool:
+		return n is Chip and str(n.get_meta("focus_key", "")).begins_with("vsync:")) != null,
+		"desktop settings retain the VSync option")
+	main.set("_quest_tabletop", controls)
+	desktop_settings.free()
 	Progress.set_setting(QuestTabletop.RESOLUTION_SETTING, saved_resolution)
 	Progress.set_setting("ceasefire_min", saved_ceasefire)
 	Progress.set_setting("fog_of_war", saved_fog)

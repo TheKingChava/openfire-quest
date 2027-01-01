@@ -118,8 +118,8 @@ Controller models: [WebXR Input Profiles](../assets/quest_controls_license.txt),
    **3D resolution** adjusts the actual headset eye buffers from **50%** to **200%**; **100%** preserves the existing
    resolution for your selected graphics mode. Changes apply immediately and are saved. At 200% each dimension doubles,
    so four times as many pixels are rendered: expect more GPU load and memory use. Lower it if performance suffers.
-   **Vertical sync** controls the Android window only; headset frame timing is synchronized by the OpenXR compositor,
-   not that toggle. Startup shader warm-up now renders in an isolated offscreen world, never in front of your eyes;
+   Headset frame timing is synchronized by the OpenXR compositor, so Quest settings have no VSync option.
+   Startup shader warm-up now renders in an isolated offscreen world, never in front of your eyes;
    stereo-specific pipelines may still compile when first used on the headset.
 
 **Fog of war** is a choice on the mission screen, **Off** by default. It applies to Training, Tournament, computer and
