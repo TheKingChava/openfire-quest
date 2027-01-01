@@ -646,6 +646,32 @@ func _test_follow_and_wrist(controls: Tabletop, dispatcher: Game, tank: Vehicle,
 	_check((dispatcher.transform * at).is_equal_approx(table), "keep centered slides the vehicle to the table's middle")
 	_check(dispatcher.basis.is_equal_approx(scale_before), "keep centered never turns or resizes the map")
 	_check(controls._panel.transform.is_equal_approx(docked), "the docked screen stays put while the map slides")
+	controls._chasing = true
+	var chase_follow := controls._follow_at
+	var chase_map := dispatcher.transform
+	tank.x += 20.0
+	controls._update_follow(1.0 / 120.0)
+	_check(controls._follow_at == chase_follow and dispatcher.transform == chase_map,
+		"tabletop follow never changes the map during chase view")
+	controls._chasing = false
+	var old_pad := seat.pad
+	var had_pad := seat.has_pad
+	seat.has_pad = true
+	seat.pad = Vector2(-20, 60)
+	seat.state = Game.State.DEAD
+	controls._update_follow(1.0 / 120.0)
+	_check((dispatcher.transform * MapWorld.to_3d(seat.pad.x, seat.pad.y)).is_equal_approx(table),
+		"death immediately centers the map on the local spawn point")
+	seat.state = Game.State.POOL
+	controls._update_follow(1.0 / 120.0)
+	_check((dispatcher.transform * MapWorld.to_3d(seat.pad.x, seat.pad.y)).is_equal_approx(table),
+		"the map stays centered on spawn while choosing another vehicle")
+	seat.state = Game.State.DRIVING
+	controls._update_follow(1.0 / 120.0)
+	_check((dispatcher.transform * MapWorld.to_3d(tank.x, tank.z)).is_equal_approx(table),
+		"the new vehicle is immediately centered at render-frame rate")
+	seat.pad = old_pad
+	seat.has_pad = had_pad
 	Progress.set_setting(Tabletop.FOLLOW_SETTING, false)
 	for i in 120:
 		controls._update_follow(1.0 / 60.0)

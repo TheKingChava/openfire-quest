@@ -421,17 +421,30 @@ func _table_frame() -> Transform3D:
 
 ## Pan (never turn or resize) the map so the driven vehicle stays over the table's centre.
 func _update_follow(delta: float) -> void:
-	if not is_instance_valid(_game):
+	if not is_instance_valid(_game) or _chasing:
 		return
 	var target := _playable_center
-	if bool(Progress.setting(FOLLOW_SETTING, false)) and not _chasing:
+	if bool(Progress.setting(FOLLOW_SETTING, false)):
 		var vehicle := _local_vehicle()
-		if vehicle == null:
-			return  # In the bunker the map stays where it was.
-		target = MapWorld.to_3d(vehicle.x, vehicle.z)
+		if vehicle != null:
+			if vehicle.is_inside_tree() and vehicle.is_physics_interpolated_and_enabled():
+				target = _game.global_transform.affine_inverse() * vehicle.get_global_transform_interpolated().origin
+			else:
+				target = MapWorld.to_3d(vehicle.x, vehicle.z)
+			target.y = 0.0
+		elif _game is Game:
+			for seat: Game.Seat in (_game as Game).seats:
+				if seat.local and seat.has_pad:
+					target = MapWorld.to_3d(seat.pad.x, seat.pad.y)
+					break
+		if _follow_at.is_equal_approx(target):
+			return
+		_follow_at = target
+		_apply()
+		return
 	if _follow_at.is_equal_approx(target):
 		return
-	# Driving is followed exactly; a jump to another vehicle, or turning the setting off, glides.
+	# Turning follow off returns to the whole map without a jump.
 	_follow_at = _follow_at.move_toward(target, maxf(40.0, _follow_at.distance_to(target) * 3.0) * delta)
 	_apply()
 

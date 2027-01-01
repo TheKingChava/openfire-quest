@@ -1129,8 +1129,7 @@ static func _new_random_seed() -> int:
 
 ## The Level Selector (the original had this dialog: Level 1–9 and Add-ons, here the maps saved from the editor; ★
 ## makes a random map). The level's maps in one bunker screen, won ones last with a tick and the best time; the radar
-## preview (click for a bigger one) and the fleet in another. ↑ ↓ pick a map, ← → change level, Enter or a second
-## click on the picked map starts it.
+## preview (click for a bigger one) and the fleet in another. Picking a map never starts it: use the Start plate.
 func _choose_map(mode: int) -> void:
 	_mode = mode
 	var player_mode := "1player" if mode == Game.Mode.SOLO else "2player"
@@ -1144,6 +1143,9 @@ func _choose_map(mode: int) -> void:
 		_level = levels[0]
 	if not levels.is_empty() and _level not in [RANDOM_LEVEL, CUSTOM_LEVEL] and (not levels.has(_level) or not Progress.level_unlocked(_maps, player_mode, _level)):
 		_level = levels[0]
+	var generated_lobby := host and _random_players() > 2
+	if generated_lobby:
+		_level = RANDOM_LEVEL
 	_menu_screen()
 	var back := func() -> void: _setup_match(mode)
 	if _quest_tabletop and mode != Game.Mode.HOST:
@@ -1161,8 +1163,9 @@ func _choose_map(mode: int) -> void:
 	var open_tabs: Array[int] = []
 	var group := ButtonGroup.new()
 	var all_tabs: Array[int] = [RANDOM_LEVEL]
-	all_tabs.append_array(levels)
-	all_tabs.append(CUSTOM_LEVEL)
+	if not generated_lobby:
+		all_tabs.append_array(levels)
+		all_tabs.append(CUSTOM_LEVEL)
 	for id in all_tabs:
 		var text := str(id)
 		var open := true
@@ -1200,7 +1203,7 @@ func _choose_map(mode: int) -> void:
 				_choose_map(mode))
 		tabs.add_child(c)
 	# Debug builds: open every campaign level without winning the ones before it. Saved, so it stays on.
-	if OS.is_debug_build():
+	if OS.is_debug_build() and not generated_lobby:
 		var all := Chip.new("All levels", 14)
 		MenuParts.named(all, "All levels")
 		all.button_pressed = Progress.unlock_all
@@ -1223,7 +1226,7 @@ func _choose_map(mode: int) -> void:
 			options["players"] = _random_players()
 		entries = [_random_entry(_random_seed, player_mode, options)]
 		_selected = entries[0]
-		tab_title = "★ Random map"
+		tab_title = "Generated map · %d players" % _random_players() if generated_lobby else "★ Random map"
 	elif _level == CUSTOM_LEVEL:
 		entries = custom
 		tab_title = "Add-ons · %d %s" % [entries.size(), "map" if entries.size() == 1 else "maps"]
@@ -1344,10 +1347,16 @@ func _choose_map(mode: int) -> void:
 	var map_box := Bunker.new("Map")
 	MenuParts.anchor(map_box, 0, 0, 1, 1, 580, MenuParts.TOP, -MenuParts.SIDE, -MenuParts.BOTTOM)
 	_screen.add_child(map_box)
+	var map_scroll := ScrollContainer.new()
+	map_scroll.name = "MatchOptionsScroll"
+	map_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	map_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	map_scroll.follow_focus = true
+	map_box.content.add_child(map_scroll)
 	var side := HBoxContainer.new()
-	side.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	side.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	side.add_theme_constant_override("separation", 18)
-	map_box.content.add_child(side)
+	map_scroll.add_child(side)
 	var img := TextureRect.new()
 	img.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	img.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -1468,18 +1477,10 @@ func _choose_map(mode: int) -> void:
 		chip.focus_exited.connect(func() -> void: bar.set_hint(map_hint[0]))
 	for i in row_buttons.size():
 		var r: MenuParts.ListRow = row_buttons[i]
-		# Keyboard and pad: moving onto a map picks it, Enter starts it. Mouse: a click picks, a click on the picked
-		# map starts it (the focus a click brings arrives in the same frame as its press).
 		r.focus_entered.connect(func() -> void:
-			r.set_meta("focused_at", Engine.get_process_frames())
 			if _selected != entries[i]:
 				select.call(i))
-		r.button_down.connect(func() -> void: r.set_meta("armed", int(r.get_meta("focused_at", -1)) != Engine.get_process_frames()))
-		r.pressed.connect(func() -> void:
-			if r.get_meta("armed", false):
-				go.pressed.emit()
-			else:
-				select.call(i))
+		r.pressed.connect(func() -> void: select.call(i))
 		r.gui_input.connect(func(e: InputEvent) -> void:
 			for dir in [-1, 1]:
 				if e.is_action_pressed("ui_left" if dir < 0 else "ui_right"):
@@ -1728,6 +1729,13 @@ func _show_online() -> void:
 	var parts := _online_frame(0, "Setup", _show_new_game)
 	var radio: VBoxContainer = parts[0]
 	radio.add_child(Kit.heading("Host a game", 24))
+	radio.add_child(MenuParts.caption("Players"))
+	radio.add_child(MenuParts.chips(["2", "3", "4"], _random_players() - 2, func(i: int) -> void:
+		Progress.set_setting("random_players", i + 2)
+		_show_online(), 18, "host-players"))
+	radio.add_child(_gap(10))
+	if _random_players() > 2:
+		radio.add_child(Kit.text("Three and four player lobbies use generated maps. Everyone picks a colour; first enemy flag home wins.", 17))
 	radio.add_child(Kit.text("You pick your side, the ceasefire and the map. The field radio then gives you a short code for the other player to type in.", 17))
 	radio.add_child(_gap(10))
 	radio.add_child(Kit.text("On the same network they'll find your game in their list, and without the internet you can give them this %s's address instead." % ("headset" if _quest_tabletop else "computer"), 15, Kit.TEXT_DIM))

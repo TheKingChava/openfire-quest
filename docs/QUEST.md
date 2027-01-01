@@ -112,11 +112,12 @@ Controller models: [WebXR Input Profiles](../assets/quest_controls_license.txt),
 5. Press X to pause and choose **Configure** for settings. Original uses the original's sprites; Open Fire uses its 3D
    graphics. The player's chosen team colour applies to their units. In **Configure → Screen**, turn on
    **Keep vehicle centered** to have the tabletop slide so your vehicle stays in the middle (it never turns or resizes
-   the map).
+   the map). It follows only in tabletop view; after death it centers on your spawn until the next vehicle drives out.
 
 **Fog of war** is a choice on the mission screen, **Off** by default. It applies to Training, Tournament, computer and
 online matches (online, the host's choice applies to everyone). With it off, everyone sees the whole map, including the
 computer. When on, each player always sees their full base and game objects in their own colour.
+Ground and roads between your base's coloured structures are revealed too; enemy structures remain concealed.
 
 To play against the computer, choose **Vs computer** on the mission screen, select its skill and a two-player map,
 then choose **Start**. Choose **Training** to return to solo maps. With fog of war on, your units reveal the map as you
@@ -130,6 +131,10 @@ Capture the enemy flag to mark a campaign map complete and unlock later levels. 
 fleet ends the match but does not count toward map completion.
 
 ## Internet multiplayer
+
+On **Online → Host a game**, choose **2**, **3**, or **4** players. Three- and four-player matches have their own
+generated-map setup rather than campaign maps. Guests use the same **Join game** code/address or network list, then
+pick a free colour; the match starts once all players are ready. The first to bring any enemy flag home wins.
 
 On the mission screen choose **Online**, then Host or Join and use the six-letter code. Each player needs a compatible
 Quest build and their own matching imported PC game maps. Internet rendezvous and relay depend on an external service;

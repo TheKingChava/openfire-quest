@@ -30,6 +30,14 @@ func _initialize() -> void:
 	await process_frame
 	await process_frame
 	_check(_ceasefire_chip(0) == null, "training has no computer ceasefire choices")
+	var map_row := _find(main, func(n: Node) -> bool: return n is MenuParts.ListRow) as MenuParts.ListRow
+	_check(map_row != null, "map choices exist")
+	if map_row:
+		map_row.button_down.emit()
+		map_row.pressed.emit()
+		map_row.button_down.emit()
+		map_row.pressed.emit()
+		_check(main.get("_game") == null, "double-clicking a map choice never starts the round")
 	_check(_fog_chip(0) != null and _fog_chip(0).button_pressed, "fog of war is a match setting, off by default")
 	await _click(_fog_chip(1))
 	_check(bool(Progress.setting("fog_of_war", false)), "the fog of war choice is saved")
@@ -96,18 +104,21 @@ func _initialize() -> void:
 		await _click(chip)
 		_check(int(Progress.setting("ai_difficulty", -1)) == i, "computer skill %d is saved by the Quest pointer" % i)
 	var minutes := [0, 1, 3, 5, 10]
+	var options_scroll := _find(main, func(n: Node) -> bool:
+		return n is ScrollContainer and n.name == "MatchOptionsScroll") as ScrollContainer
+	_check(options_scroll != null and options_scroll.follow_focus, "match options are scrollable with focus following")
 	for i in minutes.size():
 		var chip := _ceasefire_chip(i)
 		_check(chip != null and chip.is_visible_in_tree() and not chip.disabled,
 			"ceasefire option %d is accessible" % minutes[i])
 		if chip:
 			var bounds := Rect2(Vector2.ZERO, Vector2(1280, 720))
-			var info := chip.get_parent().get_parent() as Control
-			var panel := info.get_parent().get_parent().get_parent() as Control
-			_check(bounds.encloses(chip.get_global_rect()) and info.get_global_rect().encloses(chip.get_global_rect())
-				and panel.get_global_rect().encloses(chip.get_global_rect())
-				and chip.get_global_rect().position.y >= _chip(2).get_global_rect().end.y,
-				"ceasefire option %d fits below skill in the 1280x720 map panel" % minutes[i])
+			if options_scroll:
+				options_scroll.ensure_control_visible(chip)
+				await process_frame
+				await process_frame
+			_check(bounds.encloses(chip.get_global_rect()) and options_scroll.get_global_rect().encloses(chip.get_global_rect()),
+				"scrolling reaches ceasefire option %d in the map panel" % minutes[i])
 		await _click(chip)
 		_check(int(Progress.setting("ceasefire_min", -1)) == minutes[i],
 			"Quest pointer saves ceasefire %d minutes" % minutes[i])

@@ -8,12 +8,30 @@ var _mains: Array = []
 var _sides: Array[Node] = []
 
 
+func _find(node: Node, matches: Callable) -> Node:
+	if node.is_queued_for_deletion():
+		return null
+	if matches.call(node):
+		return node
+	for child in node.get_children():
+		var found := _find(child, matches)
+		if found:
+			return found
+	return null
+
+
 func _initialize() -> void:
 	seed(1996)
+	var saved_fog: Variant = Progress.setting("fog_of_war", false)
+	var saved_players: Variant = Progress.setting("random_players", 2)
+	Progress.set_setting("fog_of_war", false)
 	await process_frame
 	_maps()
 	await _match(4)
+	Progress.set_setting("fog_of_war", true)
 	await _match(3)
+	Progress.set_setting("fog_of_war", saved_fog)
+	Progress.set_setting("random_players", saved_players)
 	_finish()
 
 
@@ -60,6 +78,20 @@ func _test_owned_fog() -> void:
 	_check(own_far.x >= 0 and fog.is_explored(own_at) and enemy_far.x >= 0 and not fog.is_explored(enemy_at),
 		"fog reveals friendly coloured structures beyond the base radius, but not enemy structures")
 	fog.free()
+	var field := RfmMap.blank()
+	field.set_tile(20, 20, 180)
+	field.set_tile(40, 20, 180)
+	field.set_tile(40, 40, 180)
+	field.set_tile(20, 40, 180)
+	field.set_tile(30, 30, 220)
+	world.load_rfm(field)
+	fog = FogOfWar.new()
+	fog.setup(Rect2i(0, 0, MapWorld.COLS, MapWorld.ROWS))
+	fog.reveal_owned(world, 0)
+	_check(fog.is_explored(world.cell_center(30, 25)) and fog.is_explored(world.cell_center(25, 35))
+		and not fog.is_explored(world.cell_center(30, 30)) and not fog.is_explored(world.cell_center(60, 60)),
+		"friendly base terrain is continuous between structures without revealing enemy structures or outside terrain")
+	fog.free()
 
 
 func _wait(done: Callable) -> bool:
@@ -71,6 +103,7 @@ func _wait(done: Callable) -> bool:
 
 
 func _match(count: int) -> void:
+	var wanted_fog := bool(Progress.setting("fog_of_war", false))
 	var made := MapGenerator.make(7, 2, {"players": count})
 	var entry := {"id": "random:7:%dp" % count, "name": "Random map 7", "playerMode": "2player", "level": -1,
 		"path": "", "rfm": made.map}
@@ -87,7 +120,21 @@ func _match(count: int) -> void:
 	var host: Node = _mains[0]
 	var mine: int = TeamPalette.saved()[0]
 	var free: Array = range(TeamPalette.PRESETS.size()).filter(func(i: int) -> bool: return i != mine)
-	host._host(entry)
+	host._show_online()
+	var size_choice := _find(host, func(n: Node) -> bool:
+		return n is Chip and n.get_meta("focus_key", "") == "host-players:%d" % (count - 2)) as Chip
+	_check(size_choice != null, "%d-player size is visible on Host a game" % count)
+	if size_choice:
+		size_choice.pressed.emit()
+	var host_plate := _find(host, func(n: Node) -> bool: return n is SteelPlate and n.label == "HOST GAME") as SteelPlate
+	host_plate.pressed.emit()
+	var choose := _find(host, func(n: Node) -> bool: return n is SteelPlate and n.label == "CHOOSE MAP") as SteelPlate
+	choose.pressed.emit()
+	_check(host._level == host.RANDOM_LEVEL and OnlineLobby.sides_of(host._selected) == count
+		and _find(host, func(n: Node) -> bool: return n is Chip and n.get_meta("focus_key", "") == "level:1") == null,
+		"%d-player host has dedicated generated-map choices, not campaign maps" % count)
+	var begin := _find(host, func(n: Node) -> bool: return n is SteelPlate and n.label == "HOST GAME") as SteelPlate
+	begin.pressed.emit()
 	# One at a time, so the seats go in order.
 	var in_order := true
 	for i in range(1, count):
@@ -124,10 +171,10 @@ func _match(count: int) -> void:
 	var seated := true
 	for i in count:
 		var game: Game = _mains[i]._game
-		seated = seated and game.seats.size() == count and game.names.size() == count and game.fog_of_war == false
+		seated = seated and game.seats.size() == count and game.names.size() == count and game.fog_of_war == wanted_fog
 		if i > 0:
 			seated = seated and game.local_slot == i and game.seats[i].local
-	_check(seated, "%d players: every computer has every seat, its own as the local one, and fog off" % count)
+	_check(seated, "%d players: every computer has every seat, its own as the local one, and the host's fog setting" % count)
 	var game: Game = host._game
 	game.turrets._turrets.clear()
 	game.hazards.set_physics_process(false)
