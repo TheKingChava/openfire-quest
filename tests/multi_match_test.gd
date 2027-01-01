@@ -33,6 +33,33 @@ func _maps() -> void:
 		"a map's id keeps how many it is for")
 	_check(MapGenerator.make(5, 2, {"players": 2}).map.to_bytes() == MapGenerator.make(5, 2, {}).map.to_bytes(),
 		"two players get the same map as ever")
+	_test_owned_fog()
+
+
+func _test_owned_fog() -> void:
+	var made := MapGenerator.make(7, 2, {"players": 4})
+	var world := MapWorld.new()
+	world.load_rfm(made.map)
+	var home := world.cell_center(world.bunkers[0][0].x, world.bunkers[0][0].y)
+	var radius := FogOfWar.HOME_RADIUS * MapWorld.TILE
+	var own_far := Vector2i(-1, -1)
+	var enemy_far := Vector2i(-1, -1)
+	for row in MapWorld.ROWS:
+		for col in MapWorld.COLS:
+			var owner := world.cell_owner(col, row)
+			if owner == 0 and home.distance_to(world.cell_center(col, row)) > radius:
+				own_far = Vector2i(col, row)
+			elif owner == 1 and home.distance_to(world.cell_center(col, row)) > radius:
+				enemy_far = Vector2i(col, row)
+	var fog := FogOfWar.new()
+	fog.setup(Rect2i(0, 0, MapWorld.COLS, MapWorld.ROWS))
+	fog.reveal(home, FogOfWar.HOME_RADIUS)
+	fog.reveal_owned(world, 0)
+	var own_at := world.cell_center(own_far.x, own_far.y)
+	var enemy_at := world.cell_center(enemy_far.x, enemy_far.y)
+	_check(own_far.x >= 0 and fog.is_explored(own_at) and enemy_far.x >= 0 and not fog.is_explored(enemy_at),
+		"fog reveals friendly coloured structures beyond the base radius, but not enemy structures")
+	fog.free()
 
 
 func _wait(done: Callable) -> bool:

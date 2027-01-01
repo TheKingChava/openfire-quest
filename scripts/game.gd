@@ -320,7 +320,7 @@ func start(entry: Dictionary, p_mode: int = Mode.SOLO) -> bool:
 
 	_build_views()
 	_build_quest_ceasefire()
-	if quest_controls and mode in [Mode.SOLO, Mode.VS_CPU, Mode.HOST, Mode.CLIENT] and TABLETOP_FOG and fog_of_war:
+	if quest_controls and mode in [Mode.SOLO, Mode.HOTSEAT, Mode.VS_CPU, Mode.HOST, Mode.CLIENT] and TABLETOP_FOG and fog_of_war:
 		_add_fog()
 	set_daylight(Daylight.wanted())
 	_build_snow()
@@ -556,8 +556,10 @@ func _add_fog() -> void:
 	add_child(fog)
 	fog.setup(world.land_rect().grow(TABLETOP_SEA_TILES).intersection(Rect2i(0, 0, MapWorld.COLS, MapWorld.ROWS)))
 	for seat in seats:
-		if seat.local and seat.has_pad:
-			fog.reveal(seat.pad, FogOfWar.HOME_RADIUS)
+		if seat.local:
+			if seat.has_pad:
+				fog.reveal(seat.pad, FogOfWar.HOME_RADIUS)
+			fog.reveal_owned(world, seat.team)
 	_fog = fog
 
 

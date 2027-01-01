@@ -7,6 +7,7 @@ const TABLE_SIZE := 1.2
 const TABLE_POSITION := Vector3(0.0, 0.74, -0.65)
 const MIN_ZOOM := 0.25
 const MAX_ZOOM := 12.0
+const START_ZOOM := (MIN_ZOOM + MAX_ZOOM) * 0.5
 ## The docked screen grows with the map only this far; past it, it would be out of reach.
 const PANEL_MAX_ZOOM := 4.0
 const FOLLOW_SETTING := "tabletop_follow"
@@ -69,7 +70,7 @@ var _playable_half := Vector3.ONE
 ## The map point held over the table's centre: the islands' middle, or the vehicle with "Keep vehicle centered".
 var _follow_at := Vector3.ZERO
 var _wrist: MeshInstance3D
-var _zoom := 1.0
+var _zoom := START_ZOOM
 var _yaw := 0.0
 var _grip_count := 0
 var _grab_mid := Vector3.ZERO

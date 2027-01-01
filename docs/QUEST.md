@@ -101,7 +101,8 @@ Controller models: [WebXR Input Profiles](../assets/quest_controls_license.txt),
 ## Play
 
 1. Start a Training game and select a map and vehicle. The playable island appears in front of you; your real table is
-   visible through passthrough. Hold a grip to move it, or both grips to resize and rotate it.
+   visible through passthrough. It starts halfway through the zoom range. Hold a grip to move it, or both grips to
+   resize and rotate it.
 2. Explore the island (with fog of war on, explore to reveal it). Find the enemy flag by destroying its flag building,
    collect the flag with the jeep, and drive the jeep back to your base.
 3. Click the right stick while driving for chase view. Click again to return to the tabletop. Your head can look around.
@@ -113,9 +114,9 @@ Controller models: [WebXR Input Profiles](../assets/quest_controls_license.txt),
    **Keep vehicle centered** to have the tabletop slide so your vehicle stays in the middle (it never turns or resizes
    the map).
 
-**Fog of war** is a choice on the mission screen, **Off** by default. It applies to Training, computer and online
-matches (online, the host's choice applies to both players). With it off, everyone sees the whole map, including the
-computer.
+**Fog of war** is a choice on the mission screen, **Off** by default. It applies to Training, Tournament, computer and
+online matches (online, the host's choice applies to everyone). With it off, everyone sees the whole map, including the
+computer. When on, each player always sees their full base and game objects in their own colour.
 
 To play against the computer, choose **Vs computer** on the mission screen, select its skill and a two-player map,
 then choose **Start**. Choose **Training** to return to solo maps. With fog of war on, your units reveal the map as you

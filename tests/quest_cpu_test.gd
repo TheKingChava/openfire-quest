@@ -37,10 +37,36 @@ func _initialize() -> void:
 	await process_frame
 	await process_frame
 	_check(_ceasefire_chip(0) == null, "online map selection has no computer ceasefire choices")
+	_check(_fog_chip(0) != null, "online host can choose fog before the match")
 	main.call("_choose_map", Game.Mode.SOLO)
 	await process_frame
 	await process_frame
 	_check(_plate("VS COMPUTER") != null and _plate("ONLINE") != null, "training retains online and offers the computer")
+	var training_entry: Dictionary = main.get("_selected")
+	_check(main.call("_start", training_entry, Game.Mode.SOLO), "Training starts with its selected fog setting")
+	var training_game := main.get("_game") as Game
+	_check(training_game != null and training_game.fog_of_war and training_game._fog != null,
+		"Training creates fog when enabled at map selection")
+	if training_game:
+		training_game.queue_free()
+		await process_frame
+		main.set("_game", null)
+	main.call("_choose_map", Game.Mode.HOTSEAT)
+	await process_frame
+	await process_frame
+	_check(_fog_chip(0) != null, "Tournament can choose fog before the match")
+	var tournament_entry: Dictionary = main.get("_selected")
+	_check(main.call("_start", tournament_entry, Game.Mode.HOTSEAT), "Tournament starts with its selected fog setting")
+	var tournament_game := main.get("_game") as Game
+	_check(tournament_game != null and tournament_game.fog_of_war and tournament_game._fog != null,
+		"Tournament uses fog when enabled at map selection")
+	if tournament_game:
+		tournament_game.queue_free()
+		await process_frame
+		main.set("_game", null)
+	main.call("_choose_map", Game.Mode.SOLO)
+	await process_frame
+	await process_frame
 	var updater := QuestUpdater.new()
 	main.add_child(updater)
 	main.set("_quest_update", updater)

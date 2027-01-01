@@ -185,6 +185,32 @@ func reveal(at: Vector2, radius: int) -> void:
 		mask_texture.update(_mask_image)
 
 
+## Keeps every friendly coloured object visible, with a one-tile border for its full model bounds.
+func reveal_owned(world: MapWorld, team: int) -> void:
+	var changed := false
+	for row in MapWorld.ROWS:
+		for col in MapWorld.COLS:
+			if world.cell_owner(col, row) != team:
+				continue
+			for y in range(maxi(0, row - 1), mini(MapWorld.ROWS, row + 2)):
+				for x in range(maxi(0, col - 1), mini(MapWorld.COLS, col + 2)):
+					var nearby_owner := world.cell_owner(x, y)
+					if nearby_owner >= 0 and nearby_owner != team:
+						continue
+					var i := y * MapWorld.COLS + x
+					if explored[i] != 0:
+						continue
+					explored[i] = 1
+					_image.set_pixel(x, y, Color(0, 0, 0, 0))
+					_mask_image.fill_rect(Rect2i(x * MASK_SCALE, y * MASK_SCALE, MASK_SCALE, MASK_SCALE),
+						Color(1, 1, 1, 0))
+					changed = true
+	if changed:
+		version += 1
+		texture.update(_image)
+		mask_texture.update(_mask_image)
+
+
 func is_explored(at: Vector2) -> bool:
 	var col := floori((at.x + MapWorld.HALF) / MapWorld.TILE)
 	var row := floori((MapWorld.HALF - at.y) / MapWorld.TILE)

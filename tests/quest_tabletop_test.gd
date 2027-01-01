@@ -37,6 +37,9 @@ func _initialize() -> void:
 	_check(ActionMap.get_interaction_profile(0).interaction_profile_path == "/interaction_profiles/oculus/touch_controller", "Touch controller bindings use the OpenXR profile")
 
 	var tabletop := Tabletop.new()
+	_check(is_equal_approx(tabletop._zoom, Tabletop.START_ZOOM),
+		"the tabletop starts halfway between its minimum and maximum zoom")
+	tabletop._zoom = 1.0
 	var game := Node3D.new()
 	tabletop.place_game(game)
 	tabletop.frame_map(AABB(Vector3(-20, 0, 40), Vector3(200, 0, 100)))
