@@ -133,6 +133,11 @@ explore and the computer has its own persistent exploration, with 50% wider sigh
 vehicles, 16.5 around its helicopter. It scouts unexplored ground and searches discovered flag buildings; it cannot
 target your vehicle or flag on ground it has not explored. Your sight range is unchanged.
 Its ground vehicles keep to the centre of narrow water crossings and avoid reversing into deep water during stuck recovery.
+Flying a helicopter over surrounding **deep** sea continuously for more than **10 seconds** summons the existing
+submarine and its homing missile, even inside the map boundary. Land, shallow water and inland lakes reset the timer.
+The sea is identified from the game's deep-water subsquares connected to the outer map edge; shallow inland rivers
+do not count. Other vehicles retain the existing four-second out-of-bounds submarine rule. Online, the host controls
+the submarine and synchronizes it to guests.
 Choose a ceasefire of **Off**, **1**, **3**, **5**, or **10 minutes**; a headset countdown shows when you can damage
 the enemy.
 Capture the enemy flag to mark a campaign map complete and unlock later levels. Winning by eliminating the enemy

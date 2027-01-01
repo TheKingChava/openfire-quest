@@ -101,6 +101,7 @@ func _initialize() -> void:
 	else:
 		print("(no sound files here, or sound is off: the hum wasn't checked)")
 
+	_test_submarine(game)
 	game.queue_free()
 	await process_frame
 	Audio._streams.clear()  # the shared cache would outlive the engine's check for leaks
@@ -108,3 +109,117 @@ func _initialize() -> void:
 		printerr(f)
 	print("FAIL" if failures else "OK")
 	quit(1 if failures else 0)
+
+
+func _test_submarine(game: Game) -> void:
+	var map := RfmMap.new()
+	map.tiles.resize(MapWorld.COLS * MapWorld.ROWS)
+	map.tiles.fill(MapGenerator.DEEP_ID)
+	for row in range(24, 96):
+		for col in range(24, 96):
+			map.tiles[row * MapWorld.COLS + col] = 0
+	for row in range(60, 68):
+		for col in range(60, 68):
+			map.tiles[row * MapWorld.COLS + col] = MapGenerator.DEEP_ID
+	for row in range(64):
+		map.tiles[row * MapWorld.COLS + 64] = 20
+	var world := MapWorld.new()
+	world.load_rfm(map)
+	var h := game.hazards
+	h.world = world
+	h._build_deep_sea()
+	var sea := world.cell_center(8, 40)
+	var land := world.cell_center(30, 30)
+	var shallow := world.cell_center(64, 10)
+	var lake := world.cell_center(62, 62)
+	var heli := Vehicle.new()
+	heli.set_physics_process(false)
+	heli.kind = "helicopter"
+	heli.health = 100.0
+	heli.altitude = 5.0
+	heli.x = sea.x
+	heli.z = sea.y
+	h.vehicles = [heli]
+	_check(not h._out_of_bounds(heli) and world.water_level(sea.x, sea.y) == 2 and h._over_deep_sea(heli),
+		"surrounding deep sea qualifies inside the map boundary")
+	h._update_submarine(9.0)
+	_check(h._sub.is_empty(), "a helicopter has ten seconds to leave surrounding deep sea")
+	heli.x = land.x
+	heli.z = land.y
+	h._update_submarine(0.0)
+	_check(h._heli_sea[heli] == 0.0, "flying over land resets the continuous sea timer")
+	heli.x = sea.x
+	heli.z = sea.y
+	h._update_submarine(9.0)
+	heli.x = shallow.x
+	heli.z = shallow.y
+	h._update_submarine(0.0)
+	_check(world.water_level(shallow.x, shallow.y) == 1 and h._heli_sea[heli] == 0.0,
+		"actual shallow water resets the timer, even in surrounding sea")
+	heli.x = lake.x
+	heli.z = lake.y
+	h._update_submarine(20.0)
+	_check(world.water_level(lake.x, lake.y) == 2 and h._sub.is_empty() and h._heli_sea[heli] == 0.0,
+		"an inland deep lake joined to the sea only by a shallow river never triggers the submarine")
+	heli.x = sea.x
+	heli.z = sea.y
+	h._update_submarine(9.0)
+	heli.health = 0.0
+	h._update_submarine(0.0)
+	_check(not h._heli_sea.has(heli), "death clears the helicopter's sea timer")
+	heli.free()
+	heli = Vehicle.new()
+	heli.set_physics_process(false)
+	heli.kind = "helicopter"
+	heli.health = 100.0
+	heli.altitude = 5.0
+	heli.x = sea.x
+	heli.z = sea.y
+	h.vehicles = [heli]
+	h._update_submarine(10.0)
+	_check(h._sub.is_empty() and h._heli_sea.size() == 1, "a replacement vehicle starts a fresh timer; exactly ten seconds does not trigger")
+	h._update_submarine(0.01)
+	_check(not h._sub.is_empty() and h._sub["target"] == heli, "more than ten continuous seconds summons the submarine")
+	var guest := Hazards.new()
+	root.add_child(guest)
+	guest.set_physics_process(false)
+	guest.remote = true
+	guest.apply_state(h.export_state())
+	_check(not guest._sub.is_empty() and guest._sub["pos"] == h._sub["pos"], "the surfaced submarine replicates to a guest")
+	h._update_submarine(Hazards.SUB_SURFACE_TIME + Hazards.SUB_FIRE_DELAY + 0.01)
+	_check(not h._sub["missile"].is_empty(), "the existing submarine launches its homing missile after surfacing")
+	guest.apply_state(h.export_state())
+	_check(guest._sub.has("mnode"), "the submarine missile replicates to a guest")
+	h._sub["missile"]["pos"] = Vector3(heli.x, heli.altitude + 0.6, heli.z)
+	h._tick_missile(0.0)
+	_check(heli.is_destroyed(), "the submarine missile shoots down the helicopter")
+	h._update_submarine(0.0)
+	h._update_submarine(Hazards.SUB_SURFACE_TIME + 0.01)
+	heli.free()
+	var tank := Vehicle.new()
+	tank.set_physics_process(false)
+	tank.kind = "tank"
+	tank.health = 100.0
+	tank.x = MapWorld.HALF + 1.0
+	h.vehicles = [tank]
+	h._update_submarine(Hazards.SUB_DWELL - 0.01)
+	_check(h._sub.is_empty(), "other vehicles retain their four-second boundary grace period")
+	h._update_submarine(0.01)
+	_check(not h._sub.is_empty() and h._sub["target"] == tank, "other vehicles still summon the submarine beyond the map boundary")
+	var other := Vehicle.new()
+	other.set_physics_process(false)
+	other.kind = "asv"
+	other.health = 100.0
+	other.x = MapWorld.HALF + 1.0
+	h.vehicles.append(other)
+	h._edge[other] = 2.0
+	h._update_submarine(1.0)
+	_check(h._edge[other] == 2.0, "other vehicles retain their paused boundary timers while the submarine is occupied")
+	guest.apply_state({"s": []})
+	guest.vehicles = [tank]
+	guest._update_submarine(20.0)
+	_check(guest._sub.is_empty() and guest._edge.is_empty(), "a remote guest never runs submarine timers or spawns its own attacker")
+	guest.free()
+	other.free()
+	tank.free()
+	h.vehicles.clear()

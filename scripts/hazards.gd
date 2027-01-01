@@ -1,8 +1,8 @@
 ## The original's two "don't do that" punishments (web `droneSystem.ts`, `submarineSystem.ts`):
 ## - Drones: sit in the same tile for 6 s (and fewer than 3 enemy turrets are watching) and a gun drone flies in
 ##   from off screen, homing with inertia, strafing in short bursts. Any proper hit kills one.
-## - Submarine: stay out past the map edge for 4 s and it surfaces right there, waits 3 s, fires one heat-seeker
-##   locked on you, and dives once that missile is gone.
+## - Submarine: other vehicles stay past the map edge for 4 s; helicopters fly over surrounding deep sea continuously
+##   for more than 10 s. It surfaces, waits 3 s, fires one heat-seeker, and dives once that missile is gone.
 class_name Hazards
 extends Node3D
 
@@ -39,6 +39,7 @@ const SCREEN_HALF := Vector2(40, 30)
 const SPAWN_HALF := {"tank": Vector2(64, 64), "helicopter": Vector2(64, 64), "jeep": Vector2(32, 32), "asv": Vector2(78, 68)}
 
 const SUB_DWELL := 4.0
+const HELI_SEA_DWELL := 10.0
 const SUB_FIRE_DELAY := 3.0
 const SUB_SURFACE_TIME := 1.6
 ## `dword_449484`, a fifth of a picture a tick.
@@ -60,6 +61,9 @@ var remote := false
 var _drones: Array[Dictionary] = []
 var _idle := {}  # vehicle → {tile, seconds}
 var _edge := {}  # vehicle → seconds out of bounds
+var _heli_sea := {}
+var _deep_sea := PackedByteArray()
+var _sea_width := 0
 var _sub: Dictionary = {}
 var _next_id := 0
 var _engine := AudioStreamPlayer.new()
@@ -71,6 +75,7 @@ func setup(p_world: MapWorld, p_projectiles: Projectiles, p_fx: Fx, p_turrets: T
 	fx = p_fx
 	turrets = p_turrets
 	cap = mini(5, drone_cap)
+	_build_deep_sea()
 	projectiles.drone_hit = _strike_drone
 	add_child(_engine)
 
@@ -319,15 +324,90 @@ func _out_of_bounds(v: Vehicle) -> bool:
 	return absf(v.x) > MapWorld.HALF or absf(v.z) > MapWorld.HALF
 
 
+## Flood only the map's actual deep-water subsquares from its outer edge. Shallow channels cannot join an inland lake
+## to the surrounding sea; the per-position water check also excludes shore quarters and intact bridges.
+func _build_deep_sea() -> void:
+	var n := TileDb.sub
+	_sea_width = MapWorld.COLS * n
+	var height := MapWorld.ROWS * n
+	_deep_sea.resize(_sea_width * height)
+	_deep_sea.fill(0)
+	for row in MapWorld.ROWS:
+		for col in MapWorld.COLS:
+			var levels := world.cell_water(col, row)
+			for sy in n:
+				for sx in n:
+					if int(levels[sy * n + sx]) == 2:
+						_deep_sea[(row * n + sy) * _sea_width + col * n + sx] = 2
+	var queue: Array[int] = []
+	for x in _sea_width:
+		_visit_sea(x, queue)
+		_visit_sea((height - 1) * _sea_width + x, queue)
+	for y in height:
+		_visit_sea(y * _sea_width, queue)
+		_visit_sea(y * _sea_width + _sea_width - 1, queue)
+	var head := 0
+	while head < queue.size():
+		var at := queue[head]
+		head += 1
+		_visit_sea(at - _sea_width, queue)
+		_visit_sea(at + _sea_width, queue)
+		if at % _sea_width > 0:
+			_visit_sea(at - 1, queue)
+		if at % _sea_width < _sea_width - 1:
+			_visit_sea(at + 1, queue)
+
+
+func _visit_sea(at: int, queue: Array[int]) -> void:
+	if at >= 0 and at < _deep_sea.size() and _deep_sea[at] == 2:
+		_deep_sea[at] = 1
+		queue.append(at)
+
+
+func _over_deep_sea(v: Vehicle) -> bool:
+	if not v.is_airborne() or world.water_level(v.x, v.z) != 2:
+		return false
+	var cell := world.cell_at(v.x, v.z)
+	if not world.in_map(cell.x, cell.y):
+		return true
+	var center := world.cell_center(cell.x, cell.y)
+	var square := MapWorld.water_square(v.x - center.x, v.z - center.y)
+	var n := TileDb.sub
+	@warning_ignore("integer_division")
+	var row := cell.y * n + square / n
+	var col := cell.x * n + square % n
+	return _deep_sea[row * _sea_width + col] == 1
+
+
 func _update_submarine(dt: float) -> void:
+	if remote:
+		return
+	for times: Dictionary in [_edge, _heli_sea]:
+		for v in times.keys():
+			if not is_instance_valid(v) or v not in vehicles or (v as Vehicle).is_destroyed():
+				times.erase(v)
+	for v in vehicles:
+		var veh := v as Vehicle
+		if not is_instance_valid(veh) or veh.is_destroyed():
+			continue
+		if veh.kind == "helicopter":
+			_edge.erase(veh)
+			_heli_sea[veh] = _heli_sea.get(veh, 0.0) + dt if _over_deep_sea(veh) else 0.0
+		else:
+			_heli_sea.erase(veh)
+			if _sub.is_empty():
+				_edge[veh] = _edge.get(veh, 0.0) + dt if _out_of_bounds(veh) else 0.0
 	if _sub.is_empty():
 		for v in vehicles:
 			var veh := v as Vehicle
-			if veh == null or veh.is_destroyed():
+			if not is_instance_valid(veh) or veh.is_destroyed():
 				continue
-			_edge[veh] = _edge.get(veh, 0.0) + dt if _out_of_bounds(veh) else 0.0
-			if _edge[veh] >= SUB_DWELL:
-				_edge[veh] = 0.0
+			var ready: bool = _heli_sea.get(veh, 0.0) > HELI_SEA_DWELL if veh.kind == "helicopter" else _edge.get(veh, 0.0) >= SUB_DWELL
+			if ready:
+				if veh.kind == "helicopter":
+					_heli_sea[veh] = 0.0
+				else:
+					_edge[veh] = 0.0
 				var node := _submarine_node()
 				add_child(node)
 				_sub = {"pos": Vector2(veh.x, veh.z) + Vector2(randf_range(-6, 6), randf_range(-6, 6)), "t": 0.0, "phase": "surfacing", "target": veh, "node": node, "missile": {}, "heading": randf() * TAU}

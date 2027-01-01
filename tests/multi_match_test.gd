@@ -197,6 +197,29 @@ func _match(count: int) -> void:
 	game.hazards.set_physics_process(false)
 	game.troops.set_physics_process(false)
 
+	var flyer: Game.Seat = game.seats[0]
+	game.deploy(flyer, "helicopter")
+	var airborne := await _wait(func() -> bool: return flyer.vehicle != null)
+	if airborne:
+		flyer.state = Game.State.DRIVING
+		flyer.vehicle.set_physics_process(false)
+		flyer.vehicle.rising = 0.0
+		flyer.vehicle.x = MapWorld.HALF - 4.0
+		flyer.vehicle.z = 0.0
+		flyer.vehicle.altitude = 5.0
+		game.hazards.vehicles = [flyer.vehicle]
+		game.hazards._update_submarine(10.01)
+	var surfaced := await _wait(func() -> bool:
+		return _mains.all(func(m: Node) -> bool: return not m._game.hazards._sub.is_empty()))
+	_check(airborne and surfaced and not game.hazards.remote
+		and range(1, count).all(func(i: int) -> bool: return _mains[i]._game.hazards.remote),
+		"%d players: the host's deep-sea helicopter submarine appears on every guest" % count)
+	if surfaced:
+		game.hazards._update_submarine(Hazards.SUB_SURFACE_TIME + Hazards.SUB_FIRE_DELAY + 0.01)
+		var missile := await _wait(func() -> bool:
+			return range(1, count).all(func(i: int) -> bool: return _mains[i]._game.hazards._sub.has("mnode")))
+		_check(missile, "%d players: the host's submarine missile appears on every guest" % count)
+
 	var gone: Node = _mains[1]
 	gone._close_peer()
 	var out := await _wait(func() -> bool: return game.seats[1].out)
