@@ -99,6 +99,8 @@ class Seat:
 	var drop_held := false
 	var drop_cooldown := 0.0
 	var beacon_locked := false
+	## Three or four sides: this one is out of the match (no vehicles left, or its player left).
+	var out := false
 	## Computer-driven seat (Versus computer), else null.
 	var ai: AiPlayer
 	## Host, the guest's seat: its inputs waiting their turn, as [number, input] (`net_input`, `_guest_input`), and
@@ -144,6 +146,10 @@ const TABLETOP_FOG := true
 var _fog: FogOfWar
 ## Player names by seat (set by the menu before `start`).
 var names: Array = ["Player 1", "Player 2"]
+## Online guest: which seat is this player's (set before `start`).
+var local_slot := 1
+## Online host, three or four players: each guest's peer id -> seat slot.
+var peer_slots := {}
 ## "flag" (default) attacks the enemy flag building; "home" drives out and back into the bunker.
 var autoplay_mode := "flag"
 ## Versus computer: 0 easy, 1 normal, 2 hard.
@@ -157,6 +163,8 @@ var ceasefire_left := 0.0
 var _quest_ceasefire: Label3D
 ## Host: the client is connected and has its scene built.
 var net_ready := false
+## Three or four players: the host's pick for the match.
+var fog_of_war := false
 ## Online, the host's follow camera pick, for both players (`FollowCamera.match_style`): the guest gets it with the
 ## match (`Main.net_begin`) and again whenever the host changes it (`net_camera`), since an easier camera on one side
 ## would make the match uneven. "" elsewhere: each view goes by the player's own pick.
@@ -276,6 +284,8 @@ func start(entry: Dictionary, p_mode: int = Mode.SOLO) -> bool:
 		hazards.remote = true
 
 	var n_seats := 1 if mode == Mode.SOLO else 2
+	if mode in [Mode.HOST, Mode.CLIENT]:
+		n_seats = world.bunkers.size()
 	for i in n_seats:
 		var seat := Seat.new()
 		seat.slot = i
@@ -289,12 +299,12 @@ func start(entry: Dictionary, p_mode: int = Mode.SOLO) -> bool:
 		if seat.has_pad:
 			var b: Vector2i = bunkers[0]
 			seat.pad = world.cell_center(b.x, b.y)
-		seat.local = mode == Mode.SOLO or mode == Mode.HOTSEAT or (mode in [Mode.HOST, Mode.VS_CPU] and i == 0) or (mode == Mode.CLIENT and i == 1)
+		seat.local = mode == Mode.SOLO or mode == Mode.HOTSEAT or (mode in [Mode.HOST, Mode.VS_CPU] and i == 0) or (mode == Mode.CLIENT and i == local_slot)
 		seat.bindings = Bindings.for_slot(0 if mode != Mode.HOTSEAT else i, mode != Mode.HOTSEAT)
 		seat.gamepad = i if mode == Mode.HOTSEAT else 0  # solo/online: controller 1; hotseat: one controller each
 		seats.append(seat)
 
-	for team in 2:
+	for team in world.flag_buildings.size():
 		var flag := {"building": Vector2i(-1, -1), "state": "none", "pos": Vector2.ZERO, "carrier": -1, "node": _make_flag(team), "frame": 0.0, "relocations": 0, "seen": {}, "water_sec": 0.0, "last_dry": Vector2.INF}
 		var candidates: Array = world.flag_buildings[team]
 		# Decoys (`updateFlagDecoys`): the flag may move to another house up to ⌊houses / 2⌋ times.
@@ -310,7 +320,7 @@ func start(entry: Dictionary, p_mode: int = Mode.SOLO) -> bool:
 
 	_build_views()
 	_build_quest_ceasefire()
-	if quest_controls and mode in [Mode.SOLO, Mode.VS_CPU, Mode.HOST, Mode.CLIENT] and TABLETOP_FOG:
+	if quest_controls and mode in [Mode.SOLO, Mode.VS_CPU, Mode.HOST, Mode.CLIENT] and TABLETOP_FOG and (seats.size() <= 2 or fog_of_war):
 		_add_fog()
 	set_daylight(Daylight.wanted())
 	_build_snow()
@@ -398,7 +408,7 @@ func relook() -> void:
 	for c in get_children():
 		if c is Vehicle and not c.is_queued_for_deletion():
 			(c as Vehicle).relook()
-	for team in 2:
+	for team in flags.size():
 		_remake_flag(team)
 	_place_flag_nodes()
 	track_marks.relook()
@@ -564,12 +574,47 @@ func _enter_pool(seat: Seat, msg: String) -> void:
 	if seat.lives.get(KINDS[seat.sel], 0) <= 0:
 		_cycle(seat, 1)
 	if mode != Mode.CLIENT and _no_lives_left(seat):
-		_win_reason = "vehicles"
-		_win(1 - seat.team)
+		if seats.size() <= 2:
+			_win_reason = "vehicles"
+			_win(1 - seat.team)
+		else:
+			_eliminate(seat, "Out of vehicles: you are out of the match.")
 		return
 	if seat.view:
 		seat.view.show_pool(seat.lives, seat.sel, msg)
 	_update_music()
+
+
+## Three or four sides: `seat` takes no further part, its flag staying there to be taken. The last side in wins.
+func _eliminate(seat: Seat, msg: String) -> void:
+	if seat.out:
+		return
+	seat.out = true
+	seat.state = State.POOL
+	seat.pool_msg = msg
+	if seat.view:
+		seat.view.show_pool(seat.lives, seat.sel, msg)
+	var left := seats.filter(func(s: Seat) -> bool: return not s.out)
+	if left.size() == 1:
+		_win_reason = "vehicles"
+		_win(left[0].team)
+	_update_music()
+
+
+## Online host, three or four players: a guest left; its side is out and the match goes on.
+func drop_player(slot: int) -> void:
+	if result >= 0 or slot < 0 or slot >= seats.size():
+		return
+	var seat := seats[slot]
+	_release_flag(seat)
+	if seat.vehicle:
+		seat.vehicle.queue_free()
+		seat.vehicle = null
+	seat.input_queue.clear()
+	seat.input = {}
+	for kind in seat.lives:
+		seat.lives[kind] = 0
+	_eliminate(seat, "%s left the match." % seat.name)
 
 
 func _no_lives_left(seat: Seat) -> bool:
@@ -611,7 +656,7 @@ func _cycle(seat: Seat, step: int) -> void:
 
 ## Motor pool input: "left", "right", "deploy" or "pick" (with a bay index).
 func pool_action(seat: Seat, action: String, arg: int = 0) -> void:
-	if seat.state != State.POOL or result >= 0:
+	if seat.state != State.POOL or seat.out or result >= 0:
 		return
 	if mode == Mode.CLIENT:
 		rpc_id(1, "net_pool", action, arg)
@@ -829,7 +874,7 @@ func _autopilot(seat: Seat) -> Dictionary:
 			var on_pad := to_home.length() < 1.5 and v.horizontal_speed < 4.0
 			return {"throttle": throttle, "steer": clampf(err_home * 2.0, -1.0, 1.0) if v.drive_speed > 0.5 else 0.0, "turret": 0.0, "strafe": 0.0, "primary": on_pad and Engine.get_physics_frames() % 2 == 0}
 		return {"throttle": 1.0, "steer": clampf(err_home * 2.0, -1.0, 1.0), "turret": 0.0, "strafe": 0.0}
-	var flag: Dictionary = flags[1 - seat.team]
+	var flag: Dictionary = _enemy_flag(seat)
 	var to: Vector2 = flag["pos"] - Vector2(seat.vehicle.x, seat.vehicle.z)
 	var err := angle_difference(seat.vehicle.heading, atan2(to.x, to.y))
 	# Not on its own pad, where a fire button takes it back down (`_pad_request`).
@@ -1144,7 +1189,7 @@ func _on_cell_changed(col: int, row: int) -> void:
 	if mode == Mode.HOST and net_ready:
 		_to_client("net_cell", [col, row, world.cell_stage(col, row), world.crushed(col, row)])
 	_play_destruction(col, row)
-	for team in 2:
+	for team in flags.size():
 		var flag := flags[team]
 		# First damage to any of this team's flag houses: if it is the real one and moves remain, the flag slips
 		# away to another intact house instead of being exposed. Every first hit uses up a move.
@@ -1202,7 +1247,7 @@ func _release_flag(seat: Seat) -> void:
 	var v := seat.vehicle
 	if v == null:
 		return
-	for team in 2:
+	for team in flags.size():
 		var flag := flags[team]
 		if flag["state"] != "carried" or flag["carrier"] != seat.slot:
 			continue
@@ -1301,7 +1346,7 @@ const FLAG_SHORE_SEARCH := 40
 
 
 func _drift_flags(dt: float) -> void:
-	for team in 2:
+	for team in flags.size():
 		var flag := flags[team]
 		var at: Vector2 = flag["pos"]
 		if flag["state"] == "carried":
@@ -1365,7 +1410,7 @@ func _update_flags() -> void:
 					_sfx_all("CLICK", v.sound_at())
 		seat.drop_held = down
 		seat.drop_cooldown = maxf(0.0, seat.drop_cooldown - get_physics_process_delta_time())
-	for team in 2:
+	for team in flags.size():
 		var flag := flags[team]
 		if flag["state"] != "ground" or flag_locked(team):
 			continue
@@ -1383,7 +1428,7 @@ func _update_flags() -> void:
 	# As in the original (web `updateCaptureTheFlag`): a jeep picks up any exposed flag, the enemy's first. Your own
 	# flag rides along with no win and no flag music; drop it somewhere harder to reach (a turret-ringed island), or
 	# take it down the lift / lose the jeep and it is hidden again in one of your flag houses.
-	for team in 2:
+	for team in flags.size():
 		var own := flags[team]
 		if own["state"] != "ground" or flag_locked(team):
 			continue
@@ -1406,7 +1451,7 @@ func _place_flag_nodes() -> void:
 		_place_original_flags()
 		return
 	_wave_flags()
-	for team in 2:
+	for team in flags.size():
 		var flag := flags[team]
 		var node: Node3D = flag["node"]
 		match flag["state"]:
@@ -1441,7 +1486,7 @@ func _place_flag_nodes() -> void:
 ## The same in the original's pictures (`OriginalSprites.flag`), which wave a picture at a time (`sub_4195A0`): on the
 ## ground always facing the camera, on a jeep turned along it, 2 px down from where the jeep's own shape starts.
 func _place_original_flags() -> void:
-	for team in 2:
+	for team in flags.size():
 		var flag := flags[team]
 		var node := flag["node"] as MeshInstance3D
 		var carrier: Seat = seats[flag["carrier"]] if flag["state"] == "carried" and flag["carrier"] >= 0 and flag["carrier"] < seats.size() else null
@@ -1736,7 +1781,7 @@ func _update_gates() -> void:
 ## side to `seat`'s view (`dword_452CF8`, kept by the drones' tick), or the other side's helicopter to `seat`'s
 ## vehicle when that is nearer. INF with neither.
 func _air_threat_px2(seat: Seat) -> float:
-	var best := hazards.nearest_drone_px2(1 - seat.team, seat.view.camera.view_origin_px())
+	var best := hazards.nearest_drone_px2(1 - seat.team if seat.team < 2 else 0, seat.view.camera.view_origin_px())
 	var v := seat.vehicle
 	if v == null or not is_instance_valid(v):
 		return best
@@ -1789,7 +1834,7 @@ func _update_views() -> void:
 		for other in seats:
 			if other.has_pad and (other == seat or seats.size() > 1):
 				m.append({"pos": other.pad, "type": "bunker", "team": other.team})
-		for team in 2:
+		for team in flags.size():
 			var flag := flags[team]
 			if flag["state"] == "ground":
 				m.append({"pos": flag["pos"], "type": "flag", "team": team, "own": team == seat.team})
@@ -1806,7 +1851,10 @@ func _update_views() -> void:
 			if other != seat and other.vehicle and not other.vehicle.is_destroyed():
 				var other_at := Vector2(other.vehicle.x, other.vehicle.z)
 				if _fog == null or not _fog.private_online or _fog.is_explored(other_at):
-					them = other_at
+					var nearer := seats.size() <= 2 or them == Vector2.INF or seat.vehicle == null \
+							or other_at.distance_to(Vector2(seat.vehicle.x, seat.vehicle.z)) < them.distance_to(Vector2(seat.vehicle.x, seat.vehicle.z))
+					if nearer:
+						them = other_at
 		if seat.vehicle and seat.vehicle.rising <= 0.0 and not seat.vehicle.is_destroyed():
 			view.minimap.aim(seat.vehicle.kind, Vector2(seat.vehicle.x, seat.vehicle.z), them)
 		else:
@@ -2012,8 +2060,8 @@ func _beacon(seat: Seat) -> String:
 		return "off"
 	var fwd := Vector2(sin(v.heading), cos(v.heading))
 	var here := Vector2(v.x, v.z)
-	var enemy := flags[1 - seat.team]
-	if enemy["state"] == "ground" and (_fog == null or not _fog.private_online or _fog.is_explored(enemy["pos"])):
+	var enemy := _enemy_flag(seat, true)
+	if enemy.get("state", "") == "ground" and (_fog == null or not _fog.private_online or _fog.is_explored(enemy["pos"])):
 		var to: Vector2 = enemy["pos"] - here
 		var dot := fwd.dot(to.normalized()) if to.length() > 0.01 else 1.0
 		if dot > 0.0:
@@ -2028,6 +2076,24 @@ func _beacon(seat: Seat) -> String:
 		if tb.length() < 0.01 or fwd.dot(tb.normalized()) > 0.0:
 			return "bunker"
 	return "off"
+
+
+## The flag `seat` is after: the other side's, or with more sides the nearest one (`exposed`: of those showing and
+## known to this player). Empty when none qualifies.
+func _enemy_flag(seat: Seat, exposed := false) -> Dictionary:
+	if flags.size() <= 2:
+		return flags[1 - seat.team]
+	var from := Vector2(seat.vehicle.x, seat.vehicle.z) if seat.vehicle else seat.pad
+	var best := {}
+	for team in flags.size():
+		var flag := flags[team]
+		if team == seat.team or flag["state"] == "none":
+			continue
+		if exposed and (flag["state"] != "ground" or (_fog and _fog.private_online and not _fog.is_explored(flag["pos"]))):
+			continue
+		if best.is_empty() or from.distance_to(flag["pos"]) < from.distance_to(best["pos"]):
+			best = flag
+	return best
 
 
 ## Shake every local view whose vehicle is near a blast (distance in world units).
@@ -2059,7 +2125,12 @@ func _sfx_seat(seat: Seat, name_: String) -> void:
 	if seat.local:
 		audio.play(name_)
 	elif mode == Mode.HOST and net_ready:
-		_to_client("net_sfx", [name_])
+		if seats.size() <= 2:
+			_to_client("net_sfx", [name_])
+		else:
+			var peer = peer_slots.find_key(seat.slot)
+			if peer != null and peer in multiplayer.get_peers():
+				rpc_id(peer, "net_sfx", name_)
 
 
 ## Whether a match on the map with this id can earn medals and count towards them: not a self-made map ("custom:":
@@ -2107,6 +2178,8 @@ func _win(team: int) -> void:
 		title = "%s WINS" % seats[team].name.to_upper()
 	var team_name: String = seats[team].name if seats.size() > team else TeamPalette.team_name(team)
 	var subtitle := ("%s brought the enemy flag home." % team_name) if _win_reason == "flag" else ("%s wins: the other side ran out of vehicles." % team_name)
+	if seats.size() > 2:
+		subtitle = ("%s brought an enemy flag home first." % team_name) if _win_reason == "flag" else ("%s wins: the last side standing." % team_name)
 	if mode == Mode.SOLO:
 		subtitle = "You brought the enemy flag home." if won_locally else "You ran out of vehicles."
 	var rows: Array = []
@@ -2136,6 +2209,8 @@ func _win(team: int) -> void:
 		# The winner's banner; after a defeat the local side's, greyed. Medals: what unlocked during this match.
 		var victory := won_locally or mode == Mode.HOTSEAT
 		end.banner_team = team if victory else 1 - team
+		if not victory and seats.size() > 2:
+			end.banner_team = local_slot if mode == Mode.CLIENT else 0
 		end.defeat = not victory
 		end.medals = Achievements.match_unlocks()
 		end.hall_of_fame_offered = not hall_of_fame_requested.get_connections().is_empty()
@@ -2223,7 +2298,7 @@ func _snapshot() -> Dictionary:
 
 func _client_frame(dt: float) -> void:
 	_age_wrecks(dt)
-	var seat := seats[1]
+	var seat := seats[local_slot]
 	var fresh := _snapshots != _snapshots_seen
 	_snapshots_seen = _snapshots
 	_snapshot_age = 0 if fresh else _snapshot_age + 1
@@ -2298,7 +2373,7 @@ func _client_frame(dt: float) -> void:
 				other.deploys = int(vs["id"])
 				other.vehicle = _spawn_vehicle(other, vs["k"])
 				other.vehicle.deploy_id = other.deploys
-			if i == 1 and _predictable(other, vs):
+			if i == local_slot and _predictable(other, vs):
 				_predict_own(other.vehicle, vs, int(data.get("ack", 0)), input, fresh, dt)
 			else:
 				other.vehicle.apply_state(vs, dt, host_tick, ahead)
@@ -2307,7 +2382,7 @@ func _client_frame(dt: float) -> void:
 				other.view.fade_out()
 		if prev_state != other.state:
 			_update_music()
-	for team in 2:
+	for team in mini(flags.size(), snap["flags"].size()):
 		var fd: Dictionary = snap["flags"][team]
 		flags[team]["state"] = fd["s"]
 		flags[team]["pos"] = fd["p"]
@@ -2406,12 +2481,27 @@ func _release_late() -> void:
 
 @rpc("any_peer", "call_remote", "unreliable_ordered")
 func net_input(d: Dictionary, number: int = 0) -> void:
-	if _late(net_input.bind(d, number), true):
+	# The sender is only known while the call comes in, not when a delayed one runs.
+	_take_input(multiplayer.get_remote_sender_id() if is_inside_tree() else 0, d, number)
+
+
+func _take_input(sender: int, d: Dictionary, number: int) -> void:
+	if _late(_take_input.bind(sender, d, number), true):
 		return
-	if mode == Mode.HOST and seats.size() > 1 and seats[1].state == State.DRIVING:
-		var seat := seats[1]
+	var seat := _guest_seat(sender)
+	if seat and seat.state == State.DRIVING:
 		if seat.input_queue.is_empty() or number > int(seat.input_queue[-1][0]):
 			seat.input_queue.append([number, sanitize_net_input(d)])
+
+
+## Online host: the seat `sender` plays, null for none.
+func _guest_seat(sender: int) -> Seat:
+	if mode != Mode.HOST or seats.size() < 2:
+		return null
+	if seats.size() == 2:
+		return seats[1]
+	var slot: int = peer_slots.get(sender, -1)
+	return seats[slot] if slot > 0 and slot < seats.size() else null
 
 
 ## A guest's frame input as `Vehicle.tick` expects it: only the known keys, axes clamped to ±1, buttons as bools.
@@ -2429,12 +2519,17 @@ static func sanitize_net_input(d: Dictionary) -> Dictionary:
 
 @rpc("any_peer", "call_remote", "reliable")
 func net_pool(action: String, arg: int) -> void:
-	if _late(net_pool.bind(action, arg)):
+	_take_pool(multiplayer.get_remote_sender_id() if is_inside_tree() else 0, action, arg)
+
+
+func _take_pool(sender: int, action: String, arg: int) -> void:
+	if _late(_take_pool.bind(sender, action, arg)):
 		return
 	if action == "pick" and (arg < 0 or arg >= KINDS.size()):
 		return
-	if mode == Mode.HOST and seats.size() > 1:
-		pool_action(seats[1], action, arg)
+	var seat := _guest_seat(sender)
+	if seat:
+		pool_action(seat, action, arg)
 
 
 @rpc("authority", "call_remote", "unreliable_ordered")

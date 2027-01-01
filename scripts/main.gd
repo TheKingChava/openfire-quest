@@ -114,6 +114,8 @@ var _host_camera := ""
 var _auth_refused := {}
 ## The field radio while hosting or joining by code; null otherwise.
 var _radio: Rendezvous
+## Three and four player online games.
+var _lobby := OnlineLobby.new()
 ## Games on your network: announced while hosting, listened for on the Join screen.
 var _beacon: LanBeacon
 ## The host lobby's box for the code (or, without the field radio, the addresses).
@@ -179,6 +181,9 @@ func _ready() -> void:
 	_ui.layer = 10
 	add_child(_ui)
 	_ui_host = _ui
+	_lobby.name = "Lobby"
+	_lobby.main = self
+	add_child(_lobby)
 	multiplayer.peer_connected.connect(_on_peer_connected)
 	multiplayer.peer_disconnected.connect(_on_peer_disconnected)
 	# Both computers check each other's version before anything else (`OnlineMatch`).
@@ -1070,6 +1075,11 @@ static func _random_options() -> Dictionary:
 	return o
 
 
+## How many sides a hosted random map is made for.
+static func _random_players() -> int:
+	return clampi(int(Progress.setting("random_players", 2)), 2, RfmMap.MAX_SIDES)
+
+
 ## Maps saved from the editor for this player mode, as map-list entries (loaded now, sorted by name).
 func _custom_entries(player_mode: String) -> Array:
 	var out: Array = []
@@ -1186,7 +1196,10 @@ func _choose_map(mode: int) -> void:
 	if _level == RANDOM_LEVEL:
 		if _random_seed == 0:
 			_random_seed = _new_random_seed()
-		entries = [_random_entry(_random_seed, player_mode, _random_options())]
+		var options := _random_options()
+		if host:
+			options["players"] = _random_players()
+		entries = [_random_entry(_random_seed, player_mode, options)]
 		_selected = entries[0]
 		tab_title = "★ Random map"
 	elif _level == CUSTOM_LEVEL:
@@ -1281,10 +1294,28 @@ func _choose_map(mode: int) -> void:
 		rows.add_child(pair_row)
 		rows.add_child(_gap(4))
 		rows.add_child(fleet_set)
+		var players := _random_players() if host else 2
+		if host:
+			var multi_row := HBoxContainer.new()
+			multi_row.add_theme_constant_override("separation", 28)
+			multi_row.add_child(option_set.call("players", "Players", ["2", "3", "4"], players - 2,
+				func(i: int) -> void: Progress.set_setting("random_players", i + 2),
+				"Players · three or four on one island: the first to take any enemy flag wins"))
+			if players > 2:
+				multi_row.add_child(option_set.call("fog", "Fog of war", ["Off", "On"], int(bool(Progress.setting("fog_of_war", false))),
+					func(i: int) -> void: Progress.set_setting("fog_of_war", i == 1), "Fog of war · on: enemies show only where you've looked"))
+				for chip: Chip in (shape_set.get_child(1)).get_children():
+					chip.disabled = true
+					chip.focus_mode = Control.FOCUS_NONE
+					chip.tooltip_text = "Three and four player maps are always one island"
+			rows.add_child(_gap(4))
+			rows.add_child(multi_row)
 		rows.add_child(_gap(8))
 		var blurb := "The same for both sides: each half is the other turned round."
 		if player_mode == "1player":
 			blurb = "Held by the enemy: find their flag and bring it home."
+		elif players > 2:
+			blurb = "The same for every side: first to take any enemy flag wins."
 		rows.add_child(Kit.text(blurb, 14, Kit.TEXT_DIM))
 
 	# Right: the radar picture and the numbers.
@@ -1827,6 +1858,10 @@ func _match_summary(parent: VBoxContainer, entry: Dictionary) -> void:
 	var lines := [["Map", str(entry.get("name", "Picked next"))], ["You", Progress.player_name(0)],
 		["Your side", TeamPalette.team_name(0)], ["They play", TeamPalette.team_name(1)],
 		["Ceasefire", "Off" if minutes == 0 else "%d min" % minutes]]
+	var sides := OnlineLobby.sides_of(entry)
+	if sides > 2:
+		lines[3] = ["Players", "%d · each picks a colour" % sides]
+		lines.append(["Fog of war", "On" if bool(Progress.setting("fog_of_war", false)) else "Off"])
 	for l in lines:
 		parent.add_child(MenuParts.table_row([MenuParts.line(l[0], 16), MenuParts.line(l[1], 16)], [1.0, 1.4], false, 5))
 
@@ -2220,6 +2255,10 @@ func _start(entry: Dictionary, mode: int) -> bool:
 		TeamPalette.use(TeamPalette.training())
 	elif mode != Game.Mode.CLIENT:
 		TeamPalette.use(TeamPalette.saved())
+	# Three or four players: each in the colour they picked in the lobby.
+	var lobby: Dictionary = _lobby.match_info if mode in [Game.Mode.HOST, Game.Mode.CLIENT] else {}
+	if mode == Game.Mode.HOST and not lobby.is_empty():
+		TeamPalette.use(lobby["colors"])
 	_use_look()
 	_game = Game.new()
 	_game.name = "Game"
@@ -2252,6 +2291,11 @@ func _start(entry: Dictionary, mode: int) -> bool:
 			_game.names = [Progress.player_name(0), "Computer"]
 		_:
 			_game.names = [Progress.player_name(0), "Player 2"]
+	if not lobby.is_empty():
+		_game.names = (lobby["names"] as Array).duplicate()
+		_game.local_slot = int(lobby["slot"])
+		_game.peer_slots = (lobby.get("peer_slots", {}) as Dictionary).duplicate()
+		_game.fog_of_war = bool(lobby["fog"])
 	var load_from := Time.get_ticks_msec()
 	if not _game.start(entry, mode):
 		_back_to_menu("Could not load the map %s." % entry.get("name", entry.get("id", "")))
@@ -2266,7 +2310,7 @@ func _start(entry: Dictionary, mode: int) -> bool:
 	_game.configure_requested.connect(_open_configure)
 	_game.hall_of_fame_requested.connect(_hall_of_fame_after)
 	if _args.has("vehicle"):
-		var local_seat: Game.Seat = _game.seats[1] if mode == Game.Mode.CLIENT else _game.seats[0]
+		var local_seat: Game.Seat = _game.seats[_game.local_slot] if mode == Game.Mode.CLIENT else _game.seats[0]
 		var kind_index: int = Game.KINDS.find(_args["vehicle"])
 		if mode == Game.Mode.CLIENT:
 			# Once the host's pool for us has faded in and takes a pick (`MotorPool.LIT`, 15 ticks).
@@ -2346,6 +2390,7 @@ func _leave_match(restore: bool) -> bool:
 	if _game:
 		_game.queue_free()
 		_game = null
+	_lobby.reset()
 	RecompAchievements.now_playing("In the menus")
 	_args.erase("vehicle")
 	_args.erase("vehicle2")
@@ -2426,6 +2471,7 @@ func _next_match(mode: int) -> void:
 
 func _close_peer() -> void:
 	_stop_radio()
+	_lobby.reset()
 	if multiplayer.multiplayer_peer and not multiplayer.multiplayer_peer is OfflineMultiplayerPeer:
 		multiplayer.multiplayer_peer.close()
 	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
@@ -2456,6 +2502,9 @@ func _host(entry: Dictionary) -> void:
 	radio.add_child(_gap(10))
 	_host_box = VBoxContainer.new()
 	radio.add_child(_host_box)
+	_lobby.open(entry, radio)
+	var sides := OnlineLobby.sides_of(entry)
+	var when := "as soon as the other player is in" if sides <= 2 else "when all %d players are in" % sides
 	_match_summary(parts[1], entry)
 	var bar: PlateBar = parts[2]
 	var copy := _plate(bar, "Copy code", func() -> void:
@@ -2463,10 +2512,10 @@ func _host(entry: Dictionary) -> void:
 			DisplayServer.clipboard_set(_format_code(_radio.code))
 			_set_status("Code copied. Waiting for a player…", Kit.AMBER), "Copy code · to paste in a chat")
 	copy.set_disabled_state(true)
-	var start := _plate(bar, "Start", func() -> void: pass, "Start · the match starts as soon as the other player is in")
+	var start := _plate(bar, "Start", func() -> void: pass, "Start · the match starts %s" % when)
 	start.primary = true
 	start.set_disabled_state(true)
-	bar.set_hint("Host game · the match starts as soon as the other player is in")
+	bar.set_hint("Host game · the match starts %s" % when)
 	_focus(bar.plates[0])
 	if _args.has("no-radio") or not Rendezvous.available():
 		_host_by_address(entry, "" if _args.has("no-radio") else "This copy has no WebRTC library, so no code: give the other player one of these addresses.")
@@ -2484,7 +2533,7 @@ func _host(entry: Dictionary) -> void:
 		_host_box.add_child(_gap(18))
 		_host_box.add_child(Kit.text("Same network? They'll find you under GAMES ON YOUR NETWORK.", 14, Kit.TEXT_DIM))
 		copy.set_disabled_state(false)
-		bar.set_hint("Host game · C copies the code · the match starts as soon as the other player is in")
+		bar.set_hint("Host game · C copies the code · the match starts %s" % when)
 		_set_status("Waiting for a player…", Kit.AMBER)
 		_announce(entry, code))
 	_radio.failed.connect(func(why: String, _detail: Dictionary) -> void:
@@ -2492,7 +2541,7 @@ func _host(entry: Dictionary) -> void:
 			_host_by_address(entry, "The field radio can't be reached, so no code: give the other player one of these addresses.")
 		else:
 			_set_status(_radio_problem(why, _detail), LAMP_RED))
-	_radio.host(2)
+	_radio.host(sides)
 
 
 ## The lobby without the field radio: the port opens for an address, as before codes.
@@ -2501,7 +2550,7 @@ func _host_by_address(entry: Dictionary, note: String) -> void:
 		_radio.queue_free()
 		_radio = null
 	var peer := ENetMultiplayerPeer.new()
-	var err := peer.create_server(PORT, 1)
+	var err := peer.create_server(PORT, OnlineLobby.sides_of(entry) - 1)
 	if err != OK:
 		_set_status("Could not open port %d (error %d)." % [PORT, err], LAMP_RED)
 		return
@@ -2662,6 +2711,9 @@ func _map_bytes(entry: Dictionary) -> PackedByteArray:
 func _on_peer_connected(id: int) -> void:
 	if not multiplayer.is_server() or _pending_map.is_empty():
 		return
+	if _lobby.sides > 2:
+		_lobby.join(id)
+		return
 	var bytes := _map_bytes(_pending_map)
 	var payload := OnlineMatch.quest_payload(_pending_map, bytes) if _quest_tabletop else OnlineMatch.payload(_pending_map, bytes)
 	rpc_id(id, "net_begin", payload, Progress.player_name(0), TeamPalette.saved(), FollowCamera.style_wanted())
@@ -2670,14 +2722,19 @@ func _on_peer_connected(id: int) -> void:
 	_pending_map = {}
 
 
-func _on_peer_disconnected(_id: int) -> void:
-	if multiplayer.is_server():
+func _on_peer_disconnected(id: int) -> void:
+	if not multiplayer.is_server():
+		return
+	if _lobby.sides > 2:
+		_lobby.leave(id)  # the others play on
+	else:
 		_back_to_menu("The other player left the game.")
 
 
 ## The host's match: its map (`OnlineMatch.payload`), name, team colours and follow camera (for both players).
 @rpc("authority", "call_remote", "reliable")
-func net_begin(info: Dictionary, host_name: String = "", colors: Array = [], camera: String = "") -> void:
+func net_begin(info: Dictionary, host_name: String = "", colors: Array = [], camera: String = "", lobby: Dictionary = {}) -> void:
+	_lobby.match_info = lobby
 	_peer_name = host_name
 	_host_camera = camera
 	TeamPalette.use(colors)
@@ -2701,7 +2758,9 @@ func net_begin(info: Dictionary, host_name: String = "", colors: Array = [], cam
 
 @rpc("any_peer", "call_remote", "reliable")
 func net_client_ready(client_name: String = "") -> void:
-	if _game:
+	if not _lobby.match_info.is_empty():
+		_lobby.client_ready(multiplayer.get_remote_sender_id())  # names came with the lobby
+	elif _game:
 		_game.set_seat_name(1, client_name)
 		# Cells destroyed before the client finished loading.
 		for row in MapWorld.ROWS:

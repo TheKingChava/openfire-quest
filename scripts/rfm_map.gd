@@ -27,6 +27,12 @@ var drones: int = 0
 var mines: int = 255
 ## Row-major tile ids: tiles[row * COLS + col].
 var tiles := PackedByteArray()
+## Whose each cell's piece is, on a map for 3 or 4 sides (tile ids only tell two apart); NO_OWNER: as its tile says.
+## Empty on every other map. Saved after the tile grid, behind TAG_OWNERS.
+var owners := PackedByteArray()
+const NO_OWNER := 255
+const MAX_SIDES := 4
+static var TAG_OWNERS := PackedByteArray([0x4f, 0x57, 0x4e, 0x52])
 
 
 static func find_csa(data: PackedByteArray, needle: PackedByteArray, from_index: int = 0) -> int:
@@ -65,11 +71,24 @@ static func parse(data: PackedByteArray) -> RfmMap:
 	var m := RfmMap.new()
 	m._parse_header(data.slice(0, start))
 	m.tiles = data.slice(start, start + MAP_BYTES)
+	var extra := start + MAP_BYTES
+	if data.size() >= extra + TAG_OWNERS.size() + MAP_BYTES and data.slice(extra, extra + TAG_OWNERS.size()) == TAG_OWNERS:
+		extra += TAG_OWNERS.size()
+		m.owners = data.slice(extra, extra + MAP_BYTES)
 	return m
 
 
 func tile(col: int, row: int) -> int:
 	return tiles[row * COLS + col]
+
+
+## How many sides the map is laid out for.
+func sides() -> int:
+	var out := 2
+	for o in owners:
+		if o != NO_OWNER:
+			out = maxi(out, mini(o + 1, MAX_SIDES))
+	return out
 
 
 func _parse_header(header: PackedByteArray) -> void:
@@ -175,6 +194,9 @@ func to_bytes() -> PackedByteArray:
 	if out.is_empty():
 		return out
 	out.append_array(tiles)
+	if not owners.is_empty():
+		out.append_array(TAG_OWNERS)
+		out.append_array(owners)
 	return out
 
 

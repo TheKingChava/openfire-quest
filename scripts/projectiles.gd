@@ -565,7 +565,7 @@ const ASV_MINES_PER_MATCH := 30
 var truce := false
 
 ## Mines each team's ASVs may still lay this match.
-var asv_mines_left := [ASV_MINES_PER_MATCH, ASV_MINES_PER_MATCH]
+var asv_mines_left := [ASV_MINES_PER_MATCH, ASV_MINES_PER_MATCH, ASV_MINES_PER_MATCH, ASV_MINES_PER_MATCH]  # by team
 var _blasts: Array[Dictionary] = []
 
 
@@ -613,7 +613,7 @@ func place_field_mines(count: int, seed_value: int) -> void:
 			if t.get("item") != null or t.get("shape") != null or t.get("terrain") != "sand":
 				continue
 			var near_bunker := false
-			for team in 2:
+			for team in world.bunkers.size():
 				for b in world.bunkers[team]:
 					if absi(b.x - col) <= 2 and absi(b.y - row) <= 2:
 						near_bunker = true

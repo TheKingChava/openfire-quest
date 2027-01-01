@@ -17,7 +17,7 @@ func _init(p_team: int = 0) -> void:
 func _draw() -> void:
 	var w := size.x
 	var h := size.y
-	var preset: int = TeamPalette.chosen()[clampi(team, 0, 1)]
+	var preset: int = TeamPalette.index(clampi(team, 0, RfmMap.MAX_SIDES - 1))
 	var face: Color
 	var fold: Color
 	if preset < Kit.RIBBON.size():

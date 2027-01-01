@@ -170,7 +170,7 @@ func _draw() -> void:
 	var px := size.y / src.size.y  # pixels per tile
 	var to_screen := func(tile: Vector2) -> Vector2: return (tile - src.position) * px
 	# Flag houses: a thin cross.
-	for team in 2:
+	for team in _world.flag_buildings.size():
 		for cell in _world.flag_buildings[team]:
 			if _world.cell_stage(cell.x, cell.y) == MapWorld.Stage.DESTROYED:
 				continue
@@ -184,7 +184,7 @@ func _draw() -> void:
 		if fog and (fog.private_online or m.get("type") in ["flag", "drone"]) and not fog.is_explored(m["pos"]):
 			continue
 		var p: Vector2 = to_screen.call(_tile_of(m["pos"]))
-		var team: int = clampi(int(m.get("team", 0)), 0, 1)
+		var team: int = clampi(int(m.get("team", 0)), 0, RfmMap.MAX_SIDES - 1)
 		var cell := maxf(px, 2.0)
 		match m.get("type", "vehicle"):
 			"bunker":

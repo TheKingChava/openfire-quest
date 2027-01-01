@@ -145,11 +145,12 @@ func _spawn_drone(target: Vehicle) -> void:
 	if p == Vector2.INF:
 		return
 	_next_id += 1
-	var node := _drone_node(1 - target.team)
+	var drone_team: int = 1 - target.team if target.team < 2 else 0
+	var node := _drone_node(drone_team)
 	add_child(node)
 	_drones.append({
 		"id": _next_id, "pos": p, "heading": atan2(target.x - p.x, target.z - p.y), "vel": Vector2.ZERO,
-		"team": 1 - target.team, "target": target, "cooldown": FIRE_INTERVAL, "barrel": 1.0, "pitch": 0.0, "barrel_pitch": 0.0, "offscreen": 0.0,
+		"team": drone_team, "target": target, "cooldown": FIRE_INTERVAL, "barrel": 1.0, "pitch": 0.0, "barrel_pitch": 0.0, "offscreen": 0.0,
 		"node": node,
 	})
 

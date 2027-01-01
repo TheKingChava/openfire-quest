@@ -64,6 +64,11 @@ func load_rfm(map: RfmMap) -> void:
 	_forget_polygons()
 	rfm = map
 	tiles = map.tiles.duplicate()
+	bunkers = []
+	flag_buildings = []
+	for i in map.sides():
+		bunkers.append([])
+		flag_buildings.append([])
 	stage.resize(COLS * ROWS)
 	stage.fill(0)
 	hits.resize(COLS * ROWS)
@@ -201,7 +206,21 @@ func tile_id(col: int, row: int) -> int:
 func tile_info(col: int, row: int) -> Dictionary:
 	if not in_map(col, row):
 		return {"terrain": "water"}  # the open sea round the map
-	return TileDb.get_tile(tiles[idx(col, row)])
+	var i := idx(col, row)
+	var id: int = tiles[i]
+	if rfm.owners.is_empty() or rfm.owners[i] == RfmMap.NO_OWNER or _owner_of[id] < 0:
+		return TileDb.get_tile(id)
+	var key: int = rfm.owners[i] * 256 + id
+	if not _owned_tiles.has(key):
+		var t: Dictionary = TileDb.get_tile(id).duplicate()
+		t["owner"] = rfm.owners[i]
+		if t.has("team"):
+			t["team"] = rfm.owners[i]
+		_owned_tiles[key] = t
+	return _owned_tiles[key]
+
+
+static var _owned_tiles := {}  # owner · 256 + tile → the tile as that owner's
 
 
 func cell_stage(col: int, row: int) -> int:
@@ -434,7 +453,13 @@ static func _solid_name(t: Dictionary) -> String:
 
 
 func cell_owner(col: int, row: int) -> int:
-	return _owner_of[tiles[row * COLS + col]] if in_map(col, row) else -1
+	if not in_map(col, row):
+		return -1
+	var i := row * COLS + col
+	var o: int = _owner_of[tiles[i]]
+	if o >= 0 and not rfm.owners.is_empty() and rfm.owners[i] != RfmMap.NO_OWNER:
+		return rfm.owners[i]
+	return o
 
 
 ## Whether a ground vehicle of `kind` (team `team`) is stopped by this cell. `crushing`: moving forward fast.

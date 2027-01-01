@@ -194,6 +194,8 @@ static func generate(seed_value: int, players: int = 2, options: Dictionary = {}
 ## seed's draw out of its hands, "defences" (a Defences) thins the turrets out or thickens them, "fleet" (a Fleet)
 ## and "helicopters" (false: none) set the vehicles each side gets.
 static func make(seed_value: int, players: int = 2, options: Dictionary = {}) -> MapGenerator:
+	if players > 1 and int(options.get("players", 2)) > 2:
+		return MapGeneratorMulti.make_sides(seed_value, clampi(int(options["players"]), 3, RfmMap.MAX_SIDES), options)
 	for attempt in 40:
 		var g := MapGenerator.new()
 		g._solo = players == 1
@@ -231,6 +233,9 @@ static func fits(a_size: int, a_shape: int) -> bool:
 ## helicopters) has no word.
 static func option_words(options: Dictionary) -> PackedStringArray:
 	var out := PackedStringArray()
+	var sides := int(options.get("players", 2))
+	if sides > 2 and sides <= RfmMap.MAX_SIDES:
+		out.append("%dp" % sides)
 	var a_size := int(options.get("size", -1))
 	var a_shape := int(options.get("shape", -1))
 	var a_defences := int(options.get("defences", Defences.NORMAL))
@@ -261,6 +266,8 @@ static func options_from(words: PackedStringArray) -> Dictionary:
 			out["fleet"] = FLEET_NAMES.find(w.trim_suffix("-fleet"))
 		elif w == "no-helicopters":
 			out["helicopters"] = false
+		elif w == "3p" or w == "4p":
+			out["players"] = w.to_int()
 	return out
 
 
@@ -467,30 +474,7 @@ func _shape_land() -> void:
 	var islands := _rng.randf_range(ISLANDS[size][0], ISLANDS[size][1])  # how far the noise alone can raise land
 	# The spine on the tile lattice: the highest ridge at each point, only looked for where a ridge can reach.
 	var hs := COLS + 1
-	var ridge := PackedFloat32Array()
-	ridge.resize(hs * hs)
-	ridge.fill(-2.0)
-	for st in _stretches:
-		var p0: Vector2 = st[0]
-		var ab: Vector2 = st[1] - p0
-		var width: float = st[2]
-		var len2 := ab.length_squared()
-		var reach := width * 2.0
-		var x_lo := maxi(0, floori(minf(p0.x, st[1].x) - reach))
-		var x_hi := mini(COLS, ceili(maxf(p0.x, st[1].x) + reach))
-		var y_lo := maxi(0, floori(minf(p0.y, st[1].y) - reach))
-		var y_hi := mini(ROWS, ceili(maxf(p0.y, st[1].y) + reach))
-		for y in range(y_lo, y_hi + 1):
-			for x in range(x_lo, x_hi + 1):
-				var rx := x - p0.x
-				var ry := y - p0.y
-				if len2 > 0.0:
-					var t := clampf((rx * ab.x + ry * ab.y) / len2, 0.0, 1.0)
-					rx -= ab.x * t
-					ry -= ab.y * t
-				var v := 1.0 - sqrt(rx * rx + ry * ry) / width
-				if v > ridge[y * hs + x]:
-					ridge[y * hs + x] = v
+	var ridge := _lay_ridge()
 	# Height at tile resolution ×2, then bilinear to blocks: smooth enough, and a quarter of the noise samples.
 	var hn := COLS * 2 + 1
 	var h := PackedFloat32Array()
@@ -525,6 +509,47 @@ func _shape_land() -> void:
 		h[i] = v
 		if not _solo:
 			h[last - i] = v
+	_blocks_from_heights(h, hn)
+	# An isthmus is a chokepoint already, so it is cut less often.
+	_has_channel = _rng.randf() < (0.5 if shape == Shape.ISTHMUS else 0.7)
+	_strait = _has_channel and _rng.randf() < 0.4
+	if _has_channel:
+		_cut_channel()
+	_drown_specks()
+
+
+## Every stretch (`_stretches`) as a ridge on the tile lattice, COLS + 1 a side: 1 along it, 0 at its width.
+func _lay_ridge() -> PackedFloat32Array:
+	var hs := COLS + 1
+	var ridge := PackedFloat32Array()
+	ridge.resize(hs * hs)
+	ridge.fill(-2.0)
+	for st in _stretches:
+		var p0: Vector2 = st[0]
+		var ab: Vector2 = st[1] - p0
+		var width: float = st[2]
+		var len2 := ab.length_squared()
+		var reach := width * 2.0
+		var x_lo := maxi(0, floori(minf(p0.x, st[1].x) - reach))
+		var x_hi := mini(COLS, ceili(maxf(p0.x, st[1].x) + reach))
+		var y_lo := maxi(0, floori(minf(p0.y, st[1].y) - reach))
+		var y_hi := mini(ROWS, ceili(maxf(p0.y, st[1].y) + reach))
+		for y in range(y_lo, y_hi + 1):
+			for x in range(x_lo, x_hi + 1):
+				var rx := x - p0.x
+				var ry := y - p0.y
+				if len2 > 0.0:
+					var t := clampf((rx * ab.x + ry * ab.y) / len2, 0.0, 1.0)
+					rx -= ab.x * t
+					ry -= ab.y * t
+				var v := 1.0 - sqrt(rx * rx + ry * ry) / width
+				if v > ridge[y * hs + x]:
+					ridge[y * hs + x] = v
+	return ridge
+
+
+## The water and land of every block, from heights over a lattice of half tiles (`hn` a side).
+func _blocks_from_heights(h: PackedFloat32Array, hn: int) -> void:
 	# Blocks: bilinear from the 3 × 3 height samples over their tile, so a tile whose samples are all clearly on one
 	# side of both thresholds has that level in every block (the margin of 0.0001 is far wider than any rounding);
 	# only the others are worked out block by block. The same levels as working out every block. A tile's mirror gets
@@ -572,12 +597,6 @@ func _shape_land() -> void:
 				_levels[y * N + x] = l
 				if not _solo:
 					_levels[N * N - 1 - (y * N + x)] = l
-	# An isthmus is a chokepoint already, so it is cut less often.
-	_has_channel = _rng.randf() < (0.5 if shape == Shape.ISTHMUS else 0.7)
-	_strait = _has_channel and _rng.randf() < 0.4
-	if _has_channel:
-		_cut_channel()
-	_drown_specks()
 
 
 ## The height that keeps the ground under every base dry whatever the noise does, over `_shape_land`'s lattice of half
