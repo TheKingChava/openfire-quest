@@ -28,6 +28,7 @@ const PRESETS := [
 ]
 ## Preset index per team when nobody has picked: brown, green.
 const DEFAULT := [0, 1]
+const LOCAL_SETTING := "quest_local_colour"
 
 static var _chosen: Array = DEFAULT.duplicate()
 
@@ -122,6 +123,23 @@ static func sanitize(choice: Array) -> Array:
 ## The players' saved picks, [player 1, player 2].
 static func saved() -> Array:
 	return sanitize(Progress.setting("team_colors", DEFAULT) as Array).slice(0, 2)
+
+
+static func local_index() -> int:
+	var picked := int(Progress.setting(LOCAL_SETTING, DEFAULT[0]))
+	return picked if picked >= 0 and picked < PRESETS.size() and picked != DEFAULT[1] else DEFAULT[0]
+
+
+static func local_colors() -> Array:
+	return [local_index(), DEFAULT[1]]
+
+
+static func save_local(index: int) -> void:
+	if index < 0 or index >= PRESETS.size() or index == DEFAULT[1]:
+		push_warning("That colour is unavailable for a local Quest match.")
+		return
+	Progress.set_setting(LOCAL_SETTING, index)
+	use(local_colors())
 
 
 ## Training's colours: your pick, and the island's defences in the original green (brown if you took green). Training

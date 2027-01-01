@@ -128,8 +128,7 @@ func _layout() -> void:
 ## VICTORY / DEFEAT: the plates' heavy italic, letter-spaced, with a dark drop and a faint glow; shrinks to fit.
 func _title(text: String, color: Color) -> Label:
 	var px := 62
-	var font := Kit.plate_font()
-	font.spacing_glyph = 9  # .14em
+	var font := Kit.plate_font(9)
 	while px > 30 and font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x > 960:
 		px -= 2
 	var l := Label.new()

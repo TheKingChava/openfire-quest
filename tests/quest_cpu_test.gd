@@ -17,6 +17,9 @@ func _initialize() -> void:
 	Progress._data["settings"].erase("fog_of_war")
 	var saved_resolution: Variant = Progress.setting(QuestTabletop.RESOLUTION_SETTING, 1.0)
 	Progress._data["settings"].erase(QuestTabletop.RESOLUTION_SETTING)
+	var saved_local_colour: Variant = Progress.setting(TeamPalette.LOCAL_SETTING, 0)
+	var saved_online_colours := TeamPalette.saved()
+	Progress._data["settings"].erase(TeamPalette.LOCAL_SETTING)
 	main = load("res://scripts/main.gd").new()
 	controls = QuestTabletop.new()
 	controls.process_mode = Node.PROCESS_MODE_DISABLED
@@ -35,6 +38,12 @@ func _initialize() -> void:
 	await process_frame
 	_check(_ceasefire_chip(0) == null, "training has no computer ceasefire choices")
 	_check_mode_layout("Mode: Training")
+	_check(TeamPalette.local_colors() == [0, 1], "local matches default to brown against green")
+	var green := _colour_chip(1)
+	_check(green != null and green.disabled, "Training reserves green for enemies")
+	await _click(_colour_chip(3))
+	_check(TeamPalette.local_colors() == [3, 1] and TeamPalette.saved() == saved_online_colours,
+		"Training colour choice is saved without changing online picks")
 	var map_row := _find(main, func(n: Node) -> bool: return n is MenuParts.ListRow) as MenuParts.ListRow
 	_check(map_row != null, "map choices exist")
 	if map_row:
@@ -60,6 +69,9 @@ func _initialize() -> void:
 	var training_game := main.get("_game") as Game
 	_check(training_game != null and training_game.fog_of_war and training_game._fog != null,
 		"Training creates fog when enabled at map selection")
+	_check(TeamPalette.chosen() == [3, 1] and Models.team_color(0) == TeamPalette.PRESETS[3]["paint"]
+		and TeamPalette.wall(0) == TeamPalette.PRESETS[3]["wall"] and TeamPalette.ui(0) == TeamPalette.PRESETS[3]["ui"],
+		"Training applies the chosen blue to vehicle/base paint and radar/HUD, with green enemies")
 	if training_game:
 		training_game.queue_free()
 		await process_frame
@@ -99,6 +111,9 @@ func _initialize() -> void:
 	await _click(_plate("SWITCH TO VS COMPUTER"))
 	_check_mode_layout("Mode: Vs computer")
 	_check(_plate("SWITCH TO TRAINING") != null and _plate("ONLINE") != null, "computer screen retains training and online")
+	_check(_colour_chip(1) != null and _colour_chip(1).disabled, "VS Computer reserves green for enemies")
+	await _click(_colour_chip(5))
+	_check(TeamPalette.local_colors() == [5, 1], "VS Computer can choose pink while enemies stay green")
 	_check(_ceasefire_chip(0) != null and _ceasefire_chip(0).button_pressed,
 		"ceasefire defaults to Off when no setting was saved")
 	var selected: Dictionary = main.get("_selected")
@@ -144,6 +159,9 @@ func _initialize() -> void:
 		await _click(_plate("START"))
 		var game := main.get("_game") as Game
 		_check(game != null and game.mode == Game.Mode.VS_CPU, "Quest starts a computer match")
+		_check(TeamPalette.chosen() == [5, 1] and Models.team_color(0) == TeamPalette.PRESETS[5]["paint"]
+			and TeamPalette.wall(0) == TeamPalette.PRESETS[5]["wall"] and TeamPalette.ui(0) == TeamPalette.PRESETS[5]["ui"],
+			"VS Computer applies pink to vehicle/base paint and radar/HUD without changing green enemies")
 		if game == null:
 			break
 		var expected_seconds := 0.0 if original else 60.0
@@ -224,6 +242,7 @@ func _initialize() -> void:
 		await process_frame
 		await process_frame
 
+	await _test_finished_match_returns()
 	var maps: Array = main.get("_maps")
 	main.set("_maps", maps.filter(func(m: Dictionary) -> bool: return m["playerMode"] != "2player"))
 	main.set("_level", 1)
@@ -266,6 +285,7 @@ func _initialize() -> void:
 	main.set("_quest_tabletop", controls)
 	desktop_settings.free()
 	Progress.set_setting(QuestTabletop.RESOLUTION_SETTING, saved_resolution)
+	Progress.set_setting(TeamPalette.LOCAL_SETTING, saved_local_colour)
 	Progress.set_setting("ceasefire_min", saved_ceasefire)
 	Progress.set_setting("fog_of_war", saved_fog)
 	main.queue_free()
@@ -290,6 +310,45 @@ func _check_mode_layout(expected: String) -> void:
 	var plates := (main.get("_screen") as Control).find_children("*", "SteelPlate", true, false)
 	_check(plates.all(func(p: Node) -> bool: return screen.encloses((p as Control).get_global_rect())),
 		"mode switching and other action buttons remain fully on-screen")
+	for plate: SteelPlate in plates:
+		if plate.label.begins_with("SWITCH TO"):
+			var spacing := int(plate.font_px * (0.32 if plate.wide else 0.04))
+			var font := Kit.plate_font(spacing)
+			var text_size := font.get_string_size(plate.label, HORIZONTAL_ALIGNMENT_LEFT, -1, plate.font_px)
+			_check(text_size.x - spacing <= plate.size.x - 20.0 and text_size.y <= plate.size.y - 20.0,
+				"mode-switch lettering fits within its button: " + plate.label)
+
+
+func _test_finished_match_returns() -> void:
+	for i in 4:
+		var mode := Game.Mode.SOLO if i % 2 == 0 else Game.Mode.VS_CPU
+		main.call("_choose_map", mode)
+		await process_frame
+		await process_frame
+		_check_mode_layout("Mode: Training" if mode == Game.Mode.SOLO else "Mode: Vs computer")
+		var entry: Dictionary = main.get("_selected")
+		if not main.call("_start", entry, mode):
+			_check(false, "match starts for returned-menu sizing regression")
+			return
+		var game := main.get("_game") as Game
+		game.autoplay = true
+		game._win_reason = "fleet"
+		game._win(0)
+		var end := _find(game, func(n: Node) -> bool: return n is EndScreen) as EndScreen
+		_check(end != null, "a completed match displays the result screen")
+		if end == null:
+			return
+		var action := "MENU" if i % 2 == 0 else "CONTINUE"
+		var buttons := end.bar.plates.filter(func(p: SteelPlate) -> bool: return p.label == action)
+		_check(buttons.size() == 1, "result screen offers " + action)
+		if buttons.size() != 1:
+			return
+		buttons[0].pressed.emit()
+		await process_frame
+		await process_frame
+		await process_frame
+		_check(main.get("_game") == null, "returning from the result screen releases the finished match")
+		_check_mode_layout("Mode: Training" if action == "MENU" else "Mode: Vs computer")
 
 
 func _chip(index: int) -> Chip:
@@ -302,6 +361,10 @@ func _fog_chip(index: int) -> Chip:
 
 func _ceasefire_chip(index: int) -> Chip:
 	return _find(main, func(n: Node) -> bool: return n is Chip and n.get_meta("focus_key", "") == "quest-ceasefire:%d" % index) as Chip
+
+
+func _colour_chip(index: int) -> Chip:
+	return _find(main, func(n: Node) -> bool: return n is Chip and n.get_meta("focus_key", "") == "colour:0:%d" % index) as Chip
 
 
 func _find(node: Node, matches: Callable) -> Node:

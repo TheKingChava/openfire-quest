@@ -989,11 +989,11 @@ func _keys_line(slot: int, actions: Array) -> String:
 
 ## The team colour as a row of swatches. Taking the other side's colour swaps the two (`TeamPalette.save`); the
 ## screen is rebuilt so both banners show it.
-func _swatches(slot: int) -> HBoxContainer:
+func _swatches(slot: int, local_mode: int = -1) -> HBoxContainer:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 6)
 	var group := ButtonGroup.new()
-	var picked: int = TeamPalette.saved()[slot]
+	var picked: int = TeamPalette.local_index() if local_mode >= 0 else TeamPalette.saved()[slot]
 	for i in TeamPalette.PRESETS.size():
 		var preset: Dictionary = TeamPalette.PRESETS[i]
 		var c := Chip.new("", 16)
@@ -1002,14 +1002,22 @@ func _swatches(slot: int) -> HBoxContainer:
 		c.button_group = group
 		c.button_pressed = i == picked
 		c.tooltip_text = str(preset["name"])
+		if local_mode >= 0 and i == TeamPalette.DEFAULT[1]:
+			c.disabled = true
+			c.focus_mode = Control.FOCUS_NONE
+			c.tooltip_text = "Green · reserved for enemies"
 		MenuParts.named(c, str(preset["name"]))
 		c.set_meta("focus_key", "colour:%d:%d" % [slot, i])
 		c.pressed.connect(func() -> void:
-			if i == TeamPalette.saved()[slot]:
+			if c.disabled or i == (TeamPalette.local_index() if local_mode >= 0 else TeamPalette.saved()[slot]):
 				return
-			TeamPalette.save(slot, i)
 			_focus_after = "colour:%d:%d" % [slot, i]
-			_setup_match(_mode))
+			if local_mode >= 0:
+				TeamPalette.save_local(i)
+				_choose_map(local_mode)
+			else:
+				TeamPalette.save(slot, i)
+				_setup_match(_mode))
 		row.add_child(c)
 	return row
 
@@ -1132,6 +1140,8 @@ static func _new_random_seed() -> int:
 ## preview (click for a bigger one) and the fleet in another. Picking a map never starts it: use the Start plate.
 func _choose_map(mode: int) -> void:
 	_mode = mode
+	if _quest_tabletop and mode in [Game.Mode.SOLO, Game.Mode.VS_CPU]:
+		TeamPalette.use(TeamPalette.local_colors())
 	var player_mode := "1player" if mode == Game.Mode.SOLO else "2player"
 	var host := mode == Game.Mode.HOST
 	var levels := _levels_of(player_mode)
@@ -1420,6 +1430,10 @@ func _choose_map(mode: int) -> void:
 		note = "Maps you saved from the map editor."
 	info.add_child(Kit.text(note, 14, Kit.TEXT_DIM))
 	if _quest_tabletop:
+		if mode in [Game.Mode.SOLO, Game.Mode.VS_CPU]:
+			info.add_child(_gap(10))
+			info.add_child(MenuParts.caption("Your colour · " + TeamPalette.team_name(0)))
+			info.add_child(_swatches(0, mode))
 		info.add_child(_gap(10))
 		info.add_child(MenuParts.caption("Fog of war"))
 		info.add_child(MenuParts.chips(["Off", "On"], 1 if bool(Progress.setting("fog_of_war", false)) else 0,
@@ -2163,6 +2177,21 @@ func _build_display(v: VBoxContainer) -> void:
 	_setting(v, "Shadows", MenuParts.chips(Display.SHADOWS.map(func(s: String) -> String: return Display.SHADOW_NAMES[s]),
 		Display.SHADOWS.find(Display.shadows()), func(i: int) -> void: Display.set_shadows(Display.SHADOWS[i], root), 16, "shadows"),
 		"Medium and Low draw them more simply, Low without the shade in corners: for slower machines.")
+	if _quest_tabletop:
+		var resolution_status := Kit.text(_quest_tabletop.resolution_status if _quest_tabletop.resolution_status != ""
+			else "Resolution changes refresh the headset render buffers.", 14,
+			UiTheme.DANGER if _quest_tabletop.resolution_failed else Kit.TEXT_DIM)
+		v.add_child(resolution_status)
+		var show_resolution_status := func(message: String, failed: bool) -> void:
+			if is_instance_valid(resolution_status):
+				resolution_status.text = message
+				resolution_status.add_theme_color_override("font_color", UiTheme.DANGER if failed else Kit.TEXT_DIM)
+				if failed:
+					_show_settings.call_deferred("screen")
+		_quest_tabletop.resolution_checked.connect(show_resolution_status)
+		resolution_status.tree_exiting.connect(func() -> void:
+			if is_instance_valid(_quest_tabletop) and _quest_tabletop.resolution_checked.is_connected(show_resolution_status):
+				_quest_tabletop.resolution_checked.disconnect(show_resolution_status), CONNECT_ONE_SHOT)
 	if not _quest_tabletop:
 		_setting(v, "Vertical sync", _on_off(Display.vsync(), func(on: bool) -> void: Display.set_vsync(on, root), "vsync"))
 	if _quest_tabletop:
@@ -2387,7 +2416,9 @@ func _start(entry: Dictionary, mode: int) -> bool:
 	var lobby: Dictionary = _lobby.match_info if mode in [Game.Mode.HOST, Game.Mode.CLIENT] else {}
 	# Team colours: your own picks (Training: yours against the defences' green), except online, where the joining
 	# player plays in the host's.
-	if mode == Game.Mode.SOLO:
+	if _quest_tabletop and mode in [Game.Mode.SOLO, Game.Mode.VS_CPU]:
+		TeamPalette.use(TeamPalette.local_colors())
+	elif mode == Game.Mode.SOLO:
 		TeamPalette.use(TeamPalette.training())
 	elif mode != Game.Mode.CLIENT:
 		if mode == Game.Mode.HOST and not _lobby.match_info.is_empty():
