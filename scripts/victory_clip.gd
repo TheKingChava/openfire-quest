@@ -14,6 +14,9 @@ const CLIPS := ["win1", "win2", "win3", "win"]
 const FRAME_SIZE := Vector2(928, 584)
 const STRIP_H := Kit.BAR_H
 const CAMO_W := 160.0
+## The films' soundtracks are mastered far above the game (win1 at -6 dBFS RMS): levelled to these, by the headset or not.
+const HEADSET_RMS_DB := -26.0
+const RMS_DB := -20.0
 
 var _film := FilmRect.new()
 var _time := 0.0
@@ -57,6 +60,7 @@ func setup(level: int, headset: bool = false) -> void:
 	frame.content.add_child(_film)
 	root.add_child(PauseMenu.hint_strip("The result follows" if headset else "Any key skips · the result follows", STRIP_H, 20))
 	_film.ended.connect(_finish)
+	_film.max_rms_db = HEADSET_RMS_DB if headset else RMS_DB
 	_film.play(dir_for_level(level))
 
 

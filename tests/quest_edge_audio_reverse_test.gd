@@ -16,13 +16,15 @@ class CueAudio extends Audio:
 			data.encode_s16(i * 2, 32767)
 		tone.data = data
 
-	func _music_stream(_key: String) -> AudioStream:
-		return tone
+	func _music_stream(key: String) -> AudioStream:
+		return tone if key != "" else null
 
 
 func _initialize() -> void:
 	await process_frame
 	await _test_flag_music()
+	_test_volumes()
+	await _test_category_mutes()
 	TileDb.ensure_loaded()
 	OriginalArt.use(false)
 	var arena := RfmMap.blank()
@@ -60,12 +62,23 @@ func _test_flag_music() -> void:
 	audio.music("tank")
 	_check(is_equal_approx(audio._music.volume_db, -18.0), "ordinary tabletop music keeps its original level")
 	audio.once("discovery")
-	_check(is_equal_approx(audio._music.volume_db, -8.0), "Hallelujah discovery is louder without raising other music")
+	var sfx := AudioServer.get_bus_index(Audio.SFX_BUS)
+	var ducked := AudioServer.get_bus_volume_db(sfx)
+	_check(is_equal_approx(audio._music.volume_db, -1.0), "Hallelujah discovery plays near full level")
 	audio.music("flag")
 	audio._on_music_finished()
-	_check(is_equal_approx(audio._music.volume_db, -8.0), "retrieving the flag uses the same clearer cue level")
+	_check(is_equal_approx(audio._music.volume_db, -1.0), "retrieving the flag uses the same clearer cue level")
 	audio.music("tank")
 	_check(is_equal_approx(audio._music.volume_db, -18.0), "returning to vehicle music restores the original level")
+	_check(is_equal_approx(ducked - AudioServer.get_bus_volume_db(sfx), -6.0), "effects duck under the flag cues only")
+	audio.once("discovery")
+	audio.music("")
+	_check(not audio._music.playing and audio._once_key == "", "silence for the victory film cuts off a playing cue")
+	_check(is_equal_approx(AudioServer.get_bus_volume_db(sfx), ducked + 6.0), "cutting the cue releases the duck")
+	audio.music("flag")
+	audio._on_music_finished()
+	_check(is_equal_approx(AudioServer.get_bus_volume_db(sfx), ducked + 6.0), "a finished flag cue releases the duck")
+	audio.music("tank")
 	_check(is_equal_approx(AudioServer.get_bus_volume_db(0), volume) and AudioServer.is_bus_mute(0) == muted,
 		"cue gain does not change the user's master volume or mute")
 	var effects := AudioServer.get_bus_effect_count(0)
@@ -96,6 +109,89 @@ func _test_flag_music() -> void:
 	AudioServer.set_bus_mute(0, muted)
 	Audio.tabletop = was_tabletop
 	Progress.set_setting("music", was_music)
+	await Audio.let_go(self)
+
+
+func _test_volumes() -> void:
+	var keys := [Audio.MASTER_VOLUME, Audio.MUSIC_VOLUME, Audio.SFX_VOLUME]
+	var saved := keys.map(func(k: String) -> float: return Audio.volume(k))
+	var muted := AudioServer.is_bus_mute(0)
+	var audio := Audio.new()
+	var film := FilmRect.new()
+	_check(audio._music.bus == Audio.MUSIC_BUS and film._player.bus == Audio.MUSIC_BUS, "game and film music share the Music level")
+	_check(audio._pairs.all(func(pair: Array) -> bool: return pair[0].bus == Audio.SFX_BUS and pair[1].bus == Audio.SFX_BUS),
+		"every effect voice uses the Sound Effects level")
+	var music := AudioServer.get_bus_index(Audio.MUSIC_BUS)
+	var sfx := AudioServer.get_bus_index(Audio.SFX_BUS)
+	AudioServer.set_bus_mute(0, true)
+	Audio.set_volume(Audio.MUSIC_VOLUME, 0.5)
+	Audio.set_volume(Audio.SFX_VOLUME, 1.0)
+	Audio.set_volume(Audio.MASTER_VOLUME, 0.25)
+	_check(is_equal_approx(AudioServer.get_bus_volume_db(0), linear_to_db(0.0625))
+		and is_equal_approx(AudioServer.get_bus_volume_db(music), linear_to_db(0.25))
+		and is_zero_approx(AudioServer.get_bus_volume_db(sfx)), "the three levels apply independently")
+	_check(AudioServer.get_bus_send(music) == &"Master" and AudioServer.get_bus_send(sfx) == &"Master", "Master scales both")
+	_check(is_equal_approx(Audio.volume(Audio.MUSIC_VOLUME), 0.5) and is_equal_approx(Audio.volume(Audio.SFX_VOLUME), 1.0),
+		"Master does not overwrite the saved Music and Sound Effects levels")
+	_check(AudioServer.is_bus_mute(0), "changing levels preserves mute")
+	Progress._loaded = false
+	Progress._data = {}
+	_check(is_equal_approx(Audio.volume(Audio.MASTER_VOLUME), 0.25), "levels persist")
+	Audio.set_volume(Audio.SFX_VOLUME, 0.0)
+	_check(AudioServer.get_bus_volume_db(sfx) <= Audio.FLOOR_DB, "a level of zero is silent")
+	var loud := AudioStreamWAV.new()
+	loud.format = AudioStreamWAV.FORMAT_16_BITS
+	var data := PackedByteArray()
+	data.resize(2000)
+	for i in 1000:
+		data.encode_s16(i * 2, 16384)
+	loud.data = data
+	_check(absf(FilmRect.level_db(loud, -26.0) - (-26.0 - linear_to_db(0.5))) < 0.01, "a loud film is turned down to the target")
+	_check(is_zero_approx(FilmRect.level_db(loud, -3.0)), "a quiet film is never boosted")
+	audio.free()
+	film.free()
+	for i in keys.size():
+		Audio.set_volume(keys[i], saved[i])
+	AudioServer.set_bus_mute(0, muted)
+
+
+func _test_category_mutes() -> void:
+	var was_music: bool = Progress.setting("music", true)
+	var was_sound: bool = Progress.setting("sound", true)
+	var master_muted := AudioServer.is_bus_mute(0)
+	Progress.set_setting("music", true)
+	Progress.set_setting("sound", false)
+	var audio := CueAudio.new()
+	var film := FilmRect.new()
+	root.add_child(audio)
+	root.add_child(film)
+	audio._audible = true
+	var music := AudioServer.get_bus_index(Audio.MUSIC_BUS)
+	var sfx := AudioServer.get_bus_index(Audio.SFX_BUS)
+	audio.music("flag")
+	_check(audio.music_on and audio._music.playing and not AudioServer.is_bus_mute(music) and AudioServer.is_bus_mute(sfx),
+		"Sound effects off leaves flag and film music on")
+	Progress.set_setting("sound", true)
+	Progress.set_setting("music", false)
+	Audio.apply_volumes()
+	_check(not audio._music.playing and AudioServer.is_bus_mute(AudioServer.get_bus_index(film._player.bus))
+		and not AudioServer.is_bus_mute(sfx), "Music off silences flag and film live, not effects")
+	audio.play("hallelujah")
+	_check(not audio._music.playing and audio.mix.voices.is_empty(), "no choir effect stands in for muted flag music")
+	Progress.set_setting("music", true)
+	Audio.apply_volumes()
+	_check(audio._music.playing and not AudioServer.is_bus_mute(music), "Music on resumes the flag music live")
+	audio.toggle_music()
+	_check(not audio._music.playing and AudioServer.is_bus_mute(music), "the pause menu's toggle mutes film music too")
+	audio.toggle_music()
+	_check(audio._music.playing and not AudioServer.is_bus_mute(music), "and restores it")
+	_check(AudioServer.is_bus_mute(0) == master_muted, "category switches leave the master mute alone")
+	audio._music.stop()
+	audio.free()
+	film.free()
+	Progress.set_setting("music", was_music)
+	Progress.set_setting("sound", was_sound)
+	Audio.apply_volumes()
 	await Audio.let_go(self)
 
 

@@ -9,6 +9,7 @@
 ## guns of the side's own intact towers (objects, never a veto).
 class_name Turrets
 extends Node3D
+var allied: Callable = func(a: int, b: int) -> bool: return a == b
 
 const RANGE := 6.0 * MapWorld.TILE
 ## `sub_418C00`: next shot 60 ticks after a missile, 30 after the tracer met the turret's own side.
@@ -165,7 +166,7 @@ func _think(t: Turret, dt: float) -> void:
 	var seen := false
 	for v in vehicles:
 		var veh := v as Vehicle
-		if veh and not veh.is_destroyed() and veh.team != t.owner and absf(veh.x - pos.x) <= SCREEN_HALF.x and absf(veh.z - pos.y) <= SCREEN_HALF.y:
+		if veh and not veh.is_destroyed() and not allied.call(veh.team, t.owner) and absf(veh.x - pos.x) <= SCREEN_HALF.x and absf(veh.z - pos.y) <= SCREEN_HALF.y:
 			seen = true
 	t.offscreen = 0.0 if seen else t.offscreen + dt
 	if t.offscreen >= OFFSCREEN_RESET:
@@ -181,7 +182,7 @@ func _think(t: Turret, dt: float) -> void:
 	var best := INF
 	for v in vehicles:
 		var veh := v as Vehicle
-		if veh == null or veh.is_destroyed() or veh.team == t.owner:
+		if veh == null or veh.is_destroyed() or allied.call(veh.team, t.owner):
 			continue
 		var d := pos.distance_to(Vector2(veh.x, veh.z))
 		if d <= RANGE and d < best:

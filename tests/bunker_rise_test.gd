@@ -472,6 +472,7 @@ func _refused_until_lit(game: Game, seat: Game.Seat, kind: String) -> int:
 
 func _initialize() -> void:
 	_plans()
+	await _shared_fleet()
 	await _lift_sounds()
 	await _pool_cut()
 	await _lift_deck()
@@ -569,3 +570,85 @@ func _initialize() -> void:
 	game.queue_free()
 	await process_frame
 	_finish()
+
+
+func _shared_fleet() -> void:
+	var arena: Dictionary = _arena()
+	arena["team_mode"] = true
+	var map: RfmMap = arena["rfm"]
+	map.jeep_lives = 1
+	map.tank_lives = 1
+	map.helicopter_lives = 0
+	map.asv_lives = 0
+	var game := Game.new()
+	game.player_teams = [0, 1, 0, 1]
+	root.add_child(game)
+	await process_frame
+	_check(game.start(arena, Game.Mode.HOST), "2v2 fleet: host starts")
+	game.set_physics_process(false)
+	var a: Game.Seat = game.seats[0]
+	var mate: Game.Seat = game.seats[2]
+	var enemy: Game.Seat = game.seats[1]
+	_check(a.lives == mate.lives and a.lives["jeep"] == 1 and enemy.lives["jeep"] == 1,
+		"2v2 fleet: one ordinary fleet per team")
+	game._begin_launch(a, "jeep")
+	game._begin_launch(mate, "tank")
+	_check(a.fleet_reserved and a.lives["jeep"] == 0 and mate.lives["jeep"] == 0 and mate.state == Game.State.POOL,
+		"2v2 fleet: launch reserves stock and locks the shared lift")
+	game.deploy(a, "jeep")
+	a.vehicle.x += 20.0
+	game._begin_launch(mate, "jeep")
+	_check(mate.state == Game.State.POOL and mate.vehicle == null, "2v2 fleet: an allocated vehicle cannot be deployed twice")
+	game._begin_launch(mate, "tank")
+	a.vehicle.x = a.pad.x
+	game.deploy(mate, "tank")
+	_check(mate.state == Game.State.POOL and mate.lives["tank"] == 1 and not mate.fleet_reserved,
+		"2v2 fleet: a blocked launch refunds its reservation")
+	a.vehicle.x += 20.0
+	game._begin_launch(mate, "tank")
+	game.deploy(mate, "tank")
+	_check(a.vehicle.team == 0 and mate.vehicle.team == 2 and a.lives["tank"] == 0,
+		"2v2 fleet: both drive distinct seats from shared stock")
+	var snap := bytes_to_var(var_to_bytes(game._snapshot())) as Dictionary
+	_check(snap["seats"][0]["l"] == snap["seats"][2]["l"] and snap["seats"][2]["fr"],
+		"2v2 fleet: snapshot serializes shared stock and reservations")
+	var guest := Game.new()
+	guest.player_teams = game.player_teams.duplicate()
+	guest.local_slot = 3
+	root.add_child(guest)
+	_check(guest.start(arena, Game.Mode.CLIENT), "2v2 fleet: guest starts")
+	guest.set_physics_process(false)
+	guest._client_snapshot = snap
+	guest._snapshots = 1
+	guest._client_frame(1.0 / 60.0)
+	_check(guest.seats[0].lives == a.lives and guest.seats[2].lives == mate.lives and guest.seats[2].fleet_reserved
+		and guest.seats[2].vehicle.team == 2, "2v2 fleet: guest applies the host's stock and distinct vehicle seat")
+	guest.queue_free()
+	mate.vehicle.x += 20.0
+	game._enter_pool(a, "Returned.")
+	_check(mate.lives["jeep"] == 1 and game.result < 0, "2v2 fleet: a surviving return restores shared stock")
+	game.deploy(a, "jeep")
+	a.vehicle.x += 20.0
+	a.vehicle.take_damage(9999.0, true)
+	game._enter_pool(a, "Lost.")
+	_check(game.result < 0 and a.lives["jeep"] == 0 and not a.out,
+		"2v2 fleet: an empty pool does not eliminate a player while a teammate drives")
+	mate.vehicle.take_damage(9999.0, true)
+	game._enter_pool(mate, "Lost.")
+	_check(game.result == game.flag_team(enemy.team) and game._win_reason == "vehicles",
+		"2v2 fleet: the opposing team wins only when neither teammate can continue")
+	game.queue_free()
+	await process_frame
+	var dropped := Game.new()
+	dropped.player_teams = [0, 0, 1, 1]
+	root.add_child(dropped)
+	_check(dropped.start(arena, Game.Mode.HOST), "2v2 fleet: adjacent teams start")
+	dropped.set_physics_process(false)
+	dropped.deploy(dropped.seats[0], "jeep")
+	dropped.drop_player(0)
+	_check(dropped.seats[1].lives["tank"] == 1 and dropped.result < 0,
+		"2v2 fleet: a disconnect does not empty the teammate's pool")
+	dropped.drop_player(1)
+	_check(dropped.result == 2, "2v2 fleet: both teammates disconnecting loses even with stock left")
+	dropped.queue_free()
+	await process_frame

@@ -25,6 +25,7 @@
 ## gate's leaves. A vehicle or a wreck kills him instead; a loose flag lets him by.
 class_name Troops
 extends Node3D
+var allied: Callable = func(a: int, b: int) -> bool: return a == b
 
 ## A sound where it happens (a world point, `Audio.play`).
 signal sfx(name: String, at: Vector3)
@@ -266,7 +267,7 @@ func _think(t: Dictionary) -> bool:
 				t["offset"] = 0.0
 				t["pose"] = (Pose.SWIM if swim else Pose.RUN) if moved else (Pose.TREAD if swim else Pose.STAND)
 				_set_ground_state(t, "run" if moved else "stand")
-				if not moved and tgt.team != t["team"] and t["grenades"] > 0 and t["frame"] == F9 and t["pose"] == Pose.STAND \
+				if not moved and not allied.call(tgt.team, t["team"]) and t["grenades"] > 0 and t["frame"] == F9 and t["pose"] == Pose.STAND \
 						and _px_dist(t["pos"], tgt) < THROW_PX:
 					t["mode"] = "windup"
 					return true
@@ -321,7 +322,7 @@ static func _px_dist(p: Vector2, v: Vehicle) -> int:
 
 
 func _can_throw(t: Dictionary, tgt: Vehicle) -> bool:
-	return tgt.team != t["team"] and t["grenades"] > 0 and t["state"] != "swim"
+	return not allied.call(tgt.team, t["team"]) and t["grenades"] > 0 and t["state"] != "swim"
 
 
 ## The lob (`sub_404AB0` with the arm back down at frame 6): the grenade is taken first, then he stands 120 +

@@ -312,6 +312,7 @@ func _engine_volume(v: float) -> void:
 		if _engine.stream is AudioStreamWAV:
 			(_engine.stream as AudioStreamWAV).loop_mode = AudioStreamWAV.LOOP_FORWARD
 			(_engine.stream as AudioStreamWAV).loop_end = Audio.frame_count(_engine.stream as AudioStreamWAV)
+	_engine.bus = Audio.SFX_BUS
 	_engine.volume_db = linear_to_db(0.5 * v)
 	if _engine.stream and not _engine.playing:
 		_engine.play()

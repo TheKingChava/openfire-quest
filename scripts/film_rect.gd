@@ -8,6 +8,8 @@ signal ended
 
 const FPS := 15.0
 
+## Turn a louder soundtrack down to this RMS level (dBFS); 0 or above plays the file as it is.
+var max_rms_db := 0.0
 var _dir := ""
 var _frames := PackedStringArray()
 var _player := AudioStreamPlayer.new()
@@ -25,6 +27,8 @@ func _init() -> void:
 	expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	Audio.apply_volumes()
+	_player.bus = Audio.MUSIC_BUS
 	add_child(_player)
 
 
@@ -43,7 +47,23 @@ func play(dir: String, sound: bool = true) -> void:
 	var wav := Audio._read_wav(FileAccess.get_file_as_bytes(dir.path_join("audio.wav"))) if sound else null
 	if wav:
 		_player.stream = wav
+		_player.volume_db = level_db(wav, max_rms_db) if max_rms_db < 0.0 else 0.0
 		_player.play()
+
+
+## The gain (never a boost) that brings `wav`'s RMS level down to `target` dBFS, judged from every 31st sample.
+static func level_db(wav: AudioStreamWAV, target: float) -> float:
+	var data := wav.data
+	var wide := wav.format == AudioStreamWAV.FORMAT_16_BITS
+	var total := 0.0
+	var count := 0
+	for i in range(0, data.size() / (2 if wide else 1), 31):
+		var v := data.decode_s16(i * 2) / 32768.0 if wide else data.decode_s8(i) / 128.0
+		total += v * v
+		count += 1
+	if total <= 0.0:
+		return 0.0
+	return minf(target - linear_to_db(sqrt(total / count)), 0.0)
 
 
 func stop() -> void:

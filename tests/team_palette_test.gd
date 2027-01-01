@@ -15,6 +15,12 @@ func _initialize() -> void:
 	_check(TeamPalette.wall(1) == TeamPalette.PRESETS[4]["wall"] and TeamPalette.ui(1) == TeamPalette.PRESETS[4]["ui"], "radar and UI follow the pick")
 	_check(Models.gate_leaf(2.0, 0) != before, "cached team meshes are rebuilt after a change")
 	_check(TeamPalette.sanitize([2, 2]) == TeamPalette.DEFAULT, "a clash falls back to the defaults")
+	TeamPalette.use([3, 4, 3, 4], [0, 1, 0, 1])
+	_check(TeamPalette.chosen() == [3, 4, 3, 4] and TeamPalette.paint(0) == TeamPalette.paint(2),
+		"2v2 teammates share their visual colour without changing player IDs")
+	_check(TeamPalette.sanitize([3, 4, 3, 4]) == TeamPalette.DEFAULT
+		and TeamPalette.sanitize([3, 3, 4, 4], [0, 1, 0, 1]) == TeamPalette.DEFAULT,
+		"FFA clashes and mismatched team colours remain invalid")
 	_check(TeamPalette.sanitize([0, 99]) == TeamPalette.DEFAULT and TeamPalette.sanitize([]) == TeamPalette.DEFAULT, "bad input falls back")
 	Progress.set_setting("team_colors", [0, 1])
 	TeamPalette.save(0, 1)

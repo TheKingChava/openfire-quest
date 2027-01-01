@@ -140,7 +140,7 @@ func _next() -> void:
 	_enter(Phase.FADE_IN)
 	if _film.visible:
 		_film.texture = null
-		_film.play(film, bool(Progress.setting("sound", true)))
+		_film.play(film)
 		return
 	var img := Image.new()
 	if img.load_png_from_buffer(FileAccess.get_file_as_bytes(_still_path(part))) == OK:

@@ -15,10 +15,14 @@ const RADIUS := 12.0
 func _initialize() -> void:
 	if preload("res://tests/needs_original.gd").skip(self):
 		return
+	await process_frame
 	var stats: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://data/vehicle-stats.json"))["vehicles"]
 	var media := GamePaths.media()
 	var rfm := RfmMap.load_path(media + "/maps/1player/level6/rfmap046.rfm")
 	var failures: Array[String] = []
+	var allied := _run(rfm, stats, "tank", false, true)
+	if allied[0] != 0 or allied[1] != 0:
+		failures.append("allied turret targeted a teammate with a different player colour")
 	# Most a vehicle driving past at top speed may be hit (share of missiles fired at it).
 	var moving_max := {"jeep": 0.8, "tank": 0.8, "helicopter": 0.2}
 	for kind in ["jeep", "tank", "helicopter"]:
@@ -52,7 +56,7 @@ func _initialize() -> void:
 
 
 ## Returns [hits, shots fired].
-func _run(rfm: RfmMap, stats: Dictionary, kind: String, moving: bool) -> Array:
+func _run(rfm: RfmMap, stats: Dictionary, kind: String, moving: bool, friendly: bool = false) -> Array:
 	var w := MapWorld.new()
 	w.load_rfm(rfm)
 	var fx := Fx.new()
@@ -63,6 +67,8 @@ func _run(rfm: RfmMap, stats: Dictionary, kind: String, moving: bool) -> Array:
 	var turrets := Turrets.new()
 	root.add_child(turrets)
 	turrets.setup(w, proj)
+	if friendly:
+		turrets.allied = func(a: int, b: int) -> bool: return [0, 0, 1, 1][a] == [0, 0, 1, 1][b]
 	# Keep a single turret with a clear view of the test spots, awake and facing away.
 	var t: Turrets.Turret = turrets._turrets.filter(func(x): return int(x.owner) >= 0 and _open_around(turrets, x))[0]
 	turrets._turrets.assign([t])

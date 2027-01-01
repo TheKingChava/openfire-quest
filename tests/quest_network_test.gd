@@ -8,6 +8,7 @@ func _initialize() -> void:
 	if _host == null:
 		_finish()
 		return
+	_check(_guest.fog_of_war == _host.fog_of_war, "two-player guest uses the host's fog choice")
 	var controls := QuestTabletop.new()
 	controls.process_mode = Node.PROCESS_MODE_DISABLED
 	_sides[1].add_child(controls)

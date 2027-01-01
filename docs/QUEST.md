@@ -123,14 +123,19 @@ Controller models: [WebXR Input Profiles](../assets/quest_controls_license.txt),
    Startup shader warm-up now renders in an isolated offscreen world, never in front of your eyes;
    stereo-specific pipelines may still compile when first used on the headset.
 
-**Fog of war** is a choice on the mission screen, **Off** by default. It applies to Training, Tournament, computer and
-online matches (online, the host's choice applies to everyone). With it off, everyone sees the whole map, including the
+**Fog of war** is a choice on the mission screen. Online hosts choose it, **On** by default, and every guest uses that
+choice. Local Training, Tournament and computer settings remain separate and **Off** by default.
+With it off, everyone sees the whole map, including the
 computer. When on, each player always sees their full base and game objects in their own colour.
 Ground and roads between your base's coloured structures are revealed too; enemy structures remain concealed.
 Open Fire water and the sea floor obey the same exploration mask as its ground and objects.
 Its fine ground/water grain is mip-filtered to avoid flickering when many texture samples fall inside a headset pixel.
-Hallelujah/flag discovery and flag retrieval music play louder than the quieter tabletop vehicle music;
-music mute and device volume are still respected, and a master peak limiter prevents clipping when cues mix with effects.
+Configure → Sound has saved **Master Volume**, **Music**, and **Sound Effects** sliders, applied immediately.
+Master scales both categories without overwriting their levels. Music includes flag discovery/retrieval and
+intro/victory/end-screen film soundtracks; effects include engines, weapons and explosions. Their On/Off controls
+are independent. Flag cues play near their source level with effects temporarily reduced, while loud victory
+soundtracks are attenuated to a common RMS target. A master peak limiter provides headroom; perceived balance
+still needs listening in the headset.
 The death skull follows the selected graphics: the imported PC skull animation in Original, and the 3D skull in Open Fire,
 including after switching modes. The original artwork is read from your imported game files, not included in the APK.
 **Configure → Info** explains the implemented vehicles, items and enemies in a scrollable guide.
@@ -140,6 +145,17 @@ map, choose your colour in the map options, then choose **Start**.
 Training and VS Computer default to brown for you and green for enemies;
 your chosen colour is saved for both modes, and green is unavailable because it belongs to the enemies.
 This does not change your online colour selections.
+For four-player online games, choose **Free-for-all** or **2v2** after selecting the lobby size.
+In 2v2 everyone chooses Team A or Team B, two players per team. Each team has one shared colour, distinct from
+the opposing team's; either teammate can choose it, and the opposing colour is greyed out.
+The generator makes two shared home bases rather than four; each teammate uses the shared
+lift when it is clear. They draw from one shared fleet using the map's normal allowance per team, not separate
+or doubled player allowances; each still drives their own deployed vehicle. Teammates share exploration with
+fog enabled, can move their shared flag, and win together
+by bringing the enemy flag to their shared base. Friendly fire is **on**; allied automated defences do not target teammates.
+Teams are shown beside player names. Two- and three-player games and four-player free-for-all retain their existing rules.
+**Configure → Controls → Left-hand mode** switches menu pointing to the left controller and the chase dashboard
+to the right wrist. Driving, weapons, sticks and grips are unchanged; the default remains right-hand pointing.
 The mode label shows the current mode; **Switch to training** returns to solo maps. With fog of war on, your units reveal the map as you
 explore and the computer has its own persistent exploration, with 50% wider sight: 12 tiles around its home and ground
 vehicles, 16.5 around its helicopter. It scouts unexplored ground and searches discovered flag buildings; it cannot
@@ -160,13 +176,14 @@ fleet ends the match but does not count toward map completion.
 On **Online → Host a game**, choose **2**, **3**, or **4** players. Three- and four-player matches have their own
 generated-map setup rather than campaign maps, with selectable island, isthmus, bend and atoll shapes.
 Guests use the same **Join game** code/address or network list, then
-pick a free colour; the match starts once all players are ready. The first to bring any enemy flag home wins.
+pick a free colour (or choose their team and its shared colour in 2v2); the match starts once all players are ready.
+The first to bring any enemy flag home wins.
 
 On the mission screen choose **Online**, then Host or Join and use the six-letter code. Each player needs a compatible
 Quest build and their own matching imported PC game maps. Internet rendezvous and relay depend on an external service;
 two physical headsets on separate networks have not yet been verified. LAN is also supported.
-Each player who joins picks their colour (a colour the host took is greyed out). Both headsets need 0.2.1 or newer;
-0.2.0 and 0.2.1 can't play each other.
+Each player who joins picks their colour (or team colour in 2v2); taken colours are greyed out.
+All headsets must use the same compatible build. The 0.2.2 team protocol cannot join older Quest builds.
 
 Select a text field to open the on-screen keyboard. Point at keys and press the right trigger; use **abc** to switch
 from capitals to lowercase. Choose **Done** to close it, then choose **Connect**. The keyboard also works for player

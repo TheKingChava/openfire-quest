@@ -11,6 +11,7 @@ const START_ZOOM := (MIN_ZOOM + MAX_ZOOM) * 0.5
 ## The docked screen grows with the map only this far; past it, it would be out of reach.
 const PANEL_MAX_ZOOM := 4.0
 const FOLLOW_SETTING := "tabletop_follow"
+const LEFT_HAND_SETTING := "quest_left_hand_mode"
 const WRIST_WIDTH := 0.22
 const STICK_DEADZONE := 0.18
 const POOL_DEADZONE := 0.55
@@ -160,6 +161,35 @@ func initialize(viewport: Viewport, original: bool = false) -> bool:
 
 static func resolution_scale() -> float:
 	return device_resolution_scale(OS.get_model_name())
+
+
+func left_hand_mode() -> bool:
+	return bool(Progress.setting(LEFT_HAND_SETTING, false))
+
+
+## Persist and apply immediately; call this rather than writing LEFT_HAND_SETTING directly.
+func set_left_hand_mode(enabled: bool) -> void:
+	if left_hand_mode() == enabled:
+		return
+	if _clicking and _window != null:
+		_click(MOUSE_BUTTON_LEFT, false)
+	_clicking = false
+	if _laser != null:
+		_laser.visible = false
+	Progress.set_setting(LEFT_HAND_SETTING, enabled)
+	var pointer := _pointing_controller()
+	_trigger_was = pointer != null and pointer.get_float("secondary" if enabled else "primary") > 0.3
+	_scroll_wait = 0.0
+	if _wrist != null:
+		_wrist.visible = false
+
+
+func _pointing_controller() -> XRController3D:
+	return left_controller if left_hand_mode() else right_controller
+
+
+func _wrist_controller() -> XRController3D:
+	return right_controller if left_hand_mode() else left_controller
 
 
 static func device_resolution_scale(model: String) -> float:
@@ -489,12 +519,13 @@ func _update_follow(delta: float) -> void:
 	_apply()
 
 
-## In the chase view the dashboard (radar, fuel, ammo) rides on the left wrist.
+## In chase view the dashboard rides on the wrist opposite the pointing hand.
 func _update_wrist(head: Transform3D) -> void:
 	if _wrist == null:
 		return
 	var view: PlayerView = null
-	if _chasing and not _in_menu() and left_controller.get_has_tracking_data():
+	var wrist_controller := _wrist_controller()
+	if _chasing and not _in_menu() and wrist_controller != null and wrist_controller.get_has_tracking_data():
 		for seat: Game.Seat in (_game as Game).seats:
 			if seat.local and seat.view != null:
 				view = seat.view
@@ -509,7 +540,7 @@ func _update_wrist(head: Transform3D) -> void:
 	var mat := mesh.material as StandardMaterial3D
 	mat.uv1_scale = Vector3(rect.size.x / screen.x, rect.size.y / screen.y, 1.0)
 	mat.uv1_offset = Vector3(rect.position.x / screen.x, rect.position.y / screen.y, 0.0)
-	var at := left_controller.transform * Vector3(0.0, 0.06, 0.1)
+	var at := wrist_controller.transform * Vector3(0.0, 0.06, 0.1)
 	var facing := Basis.looking_at(at - head.origin) if at.distance_to(head.origin) > 0.01 and absf((at - head.origin).normalized().y) < 0.99 else Basis.IDENTITY
 	_wrist.transform = Transform3D(facing, at)
 
@@ -578,16 +609,17 @@ func _in_menu() -> bool:
 	return result != null and int(result) >= 0
 
 
-## In the menus the right hand is a mouse on the panel: its laser moves the pointer, the trigger clicks, the right
-## stick scrolls. Returns whether the trigger is the pointer's this frame, so it doesn't also press the focused button.
+## The selected hand points and clicks; the right stick always scrolls.
+## Returns whether the pointing trigger is consumed by the panel.
 func _point(trigger: float) -> bool:
-	var hit: Variant = panel_point(right_controller.transform) if _in_menu() and right_controller.get_has_tracking_data() else null
+	var pointer := _pointing_controller()
+	var hit: Variant = panel_point(pointer.transform) if pointer != null and _in_menu() and pointer.get_has_tracking_data() else null
 	var down := trigger > (0.3 if _clicking else 0.6)
 	_laser.visible = hit != null
 	if hit != null:
 		_pointed = (hit as Vector2) * _window.get_visible_rect().size
 		var target := _panel.transform * _on_quad(hit)
-		var from := right_controller.position
+		var from := pointer.position
 		var length := maxf(from.distance_to(target), 0.01)
 		_laser.transform = Transform3D(Basis.looking_at((target - from) / length).scaled_local(Vector3(1, 1, length)), (from + target) * 0.5)
 		var motion := InputEventMouseMotion.new()
@@ -751,9 +783,11 @@ func _process(_delta: float) -> void:
 	for controller: XRController3D in gripping:
 		hands.append(controller.position)
 	move_table(PackedVector3Array() if _chasing else hands)
-	var trigger := right_controller.get_float("primary")
-	var pointing := _point(trigger)
-	_set_joy_button("primary", JOY_BUTTON_A, trigger > 0.2 and not pointing)
+	var primary := right_controller.get_float("primary")
+	var secondary := left_controller.get_float("secondary")
+	var left_mode := left_hand_mode()
+	var pointing := _point(secondary if left_mode else primary)
+	_set_joy_button("primary", JOY_BUTTON_A, primary > 0.2 and not (pointing and not left_mode))
 	# X opens pause; A also backs out once a menu is open.
 	var back := left_controller.is_button_pressed("back") or (_in_menu() and right_controller.is_button_pressed("back"))
 	if back != bool(_button_states.get("back", false)):
@@ -766,7 +800,7 @@ func _process(_delta: float) -> void:
 			key.physical_keycode = KEY_ESCAPE
 			key.pressed = back
 			Input.parse_input_event(key)
-	_set_joy_button("secondary", JOY_BUTTON_B, left_controller.get_float("secondary") > 0.2)
+	_set_joy_button("secondary", JOY_BUTTON_B, secondary > 0.2 and not (pointing and left_mode))
 	_set_joy_button("tertiary", JOY_BUTTON_X, left_controller.is_button_pressed("tertiary") or right_controller.is_button_pressed("tertiary"))
 	_set_joy_button("pause", JOY_BUTTON_START, _in_menu() and left_controller.is_button_pressed("pause"))
 	_update_pool_direction(Vector2.ZERO if _keyboard and _keyboard.visible else left_controller.get_vector2("drive"))

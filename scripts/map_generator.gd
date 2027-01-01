@@ -194,7 +194,7 @@ static func generate(seed_value: int, players: int = 2, options: Dictionary = {}
 ## seed's draw out of its hands, "defences" (a Defences) thins the turrets out or thickens them, "fleet" (a Fleet)
 ## and "helicopters" (false: none) set the vehicles each side gets.
 static func make(seed_value: int, players: int = 2, options: Dictionary = {}) -> MapGenerator:
-	if players > 1 and int(options.get("players", 2)) > 2:
+	if players > 1 and int(options.get("players", 2)) > 2 and not (int(options.get("players", 2)) == 4 and bool(options.get("teams", false))):
 		return MapGeneratorMulti.make_sides(seed_value, clampi(int(options["players"]), 3, RfmMap.MAX_SIDES), options)
 	for attempt in 40:
 		var g := MapGenerator.new()
@@ -236,6 +236,8 @@ static func option_words(options: Dictionary) -> PackedStringArray:
 	var sides := int(options.get("players", 2))
 	if sides > 2 and sides <= RfmMap.MAX_SIDES:
 		out.append("%dp" % sides)
+	if sides == 4 and bool(options.get("teams", false)):
+		out.append("2v2")
 	var a_size := int(options.get("size", -1))
 	var a_shape := int(options.get("shape", -1))
 	var a_defences := int(options.get("defences", Defences.NORMAL))
@@ -268,6 +270,9 @@ static func options_from(words: PackedStringArray) -> Dictionary:
 			out["helicopters"] = false
 		elif w == "3p" or w == "4p":
 			out["players"] = w.to_int()
+		elif w == "2v2":
+			out["players"] = 4
+			out["teams"] = true
 	return out
 
 

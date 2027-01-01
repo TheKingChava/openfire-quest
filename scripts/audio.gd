@@ -26,6 +26,21 @@ const ONCE := ["tank_death", "jeep_death", "asv_death", "heli_death", "discovery
 ## shared by every `Audio`, so a new match reads nothing again. `warm_up` fills it behind the title screen.
 static var _streams := {}
 static var _warm_thread: Thread
+## The player's levels (settings, 0-1, saved apart from the "music" and "sound" on/off switches): Master is the Master
+## bus, so it scales everything; Music and Sound Effects are a bus each under it (`set_volume`).
+const MASTER_VOLUME := "master_volume"
+const MUSIC_VOLUME := "music_volume"
+const SFX_VOLUME := "sfx_volume"
+const MUSIC_BUS := &"Music"
+const SFX_BUS := &"SFX"
+## The flag's two pieces, reveal and pickup: near the file's own level, with the effects turned down under them.
+const FLAG_CUES := ["discovery", "flag"]
+const FLAG_CUE_DB := -1.0
+const FLAG_DUCK_DB := -6.0
+## The `Audio` whose flag cue has the effects turned down (its instance id), or 0.
+static var _ducker := 0
+## Every live `Audio` (instance ids), for `apply_volumes` to start or stop its music.
+static var _instances: Array[int] = []
 ## In the headset the whole battlefield is on the table: enemy fire is heard from further off, over quieter music.
 static var tabletop := false
 var _music := AudioStreamPlayer.new()
@@ -43,7 +58,7 @@ var _rate := {}
 var _music_key := ""
 var _music_from := 0.0
 var _once_key := ""
-var music_on: bool = Progress.setting("music", true) and Progress.setting("sound", true)
+var music_on: bool = Progress.setting("music", true)
 ## False without a window (headless tests and tools), where nothing plays: nothing is audible there, and a sound or
 ## track still playing when Godot quits is reported as leaked objects at exit (most likely the mixer lets go of a
 ## stopped stream one mix later, after the engine has shut down). Sounds that end or change during play leak nothing.
@@ -52,6 +67,9 @@ var _audible := DisplayServer.get_name() != "headless"
 
 ## The players are children from the start, so an `Audio` freed before it ever enters the tree takes them with it.
 func _init() -> void:
+	apply_volumes()
+	_instances.append(get_instance_id())
+	_music.bus = MUSIC_BUS
 	_music.volume_db = -18.0 if tabletop else -10.0
 	if tabletop:
 		mix.reach = 1600
@@ -62,9 +80,78 @@ func _init() -> void:
 		var pair: Array[AudioStreamPlayer] = []
 		for side in 2:
 			var p := AudioStreamPlayer.new()
+			p.bus = SFX_BUS
 			add_child(p)
 			pair.append(p)
 		_pairs.append(pair)
+
+
+static func volume(key: String) -> float:
+	return clampf(float(Progress.setting(key, 1.0)), 0.0, 1.0)
+
+
+## Saves a level (`MASTER_VOLUME`, `MUSIC_VOLUME`, `SFX_VOLUME`) and applies it at once, to what is already playing too.
+static func set_volume(key: String, value: float, now: bool = true) -> void:
+	Progress.set_setting(key, clampf(value, 0.0, 1.0), now)
+	apply_volumes()
+
+
+## Makes the Music and SFX buses if they aren't there, and sets all three from the saved levels. Call after changing the
+## "music" or "sound" switch too: each mutes its own bus, and music stops or starts at once. Master's mute is left alone.
+static func apply_volumes() -> void:
+	for bus: StringName in [MUSIC_BUS, SFX_BUS]:
+		if AudioServer.get_bus_index(bus) < 0:
+			AudioServer.add_bus()
+			AudioServer.set_bus_name(AudioServer.bus_count - 1, bus)
+			AudioServer.set_bus_send(AudioServer.bus_count - 1, &"Master")
+	AudioServer.set_bus_volume_db(0, _slider_db(MASTER_VOLUME))
+	AudioServer.set_bus_volume_db(AudioServer.get_bus_index(MUSIC_BUS), _slider_db(MUSIC_VOLUME))
+	_apply_sfx_volume()
+	AudioServer.set_bus_mute(AudioServer.get_bus_index(MUSIC_BUS), not Progress.setting("music", true))
+	AudioServer.set_bus_mute(AudioServer.get_bus_index(SFX_BUS), not Progress.setting("sound", true))
+	for id in _instances:
+		(instance_from_id(id) as Audio)._sync_music()
+
+
+func _sync_music() -> void:
+	var on: bool = Progress.setting("music", true)
+	if on == music_on:
+		return
+	music_on = on
+	_once_key = ""
+	if on:
+		_play(_music_key, _music_from)
+	else:
+		_music.stop()
+		_duck(false)
+
+
+static func _apply_sfx_volume() -> void:
+	AudioServer.set_bus_volume_db(AudioServer.get_bus_index(SFX_BUS),
+		_slider_db(SFX_VOLUME) + (FLAG_DUCK_DB if _ducker != 0 else 0.0))
+
+
+## A squared taper, so the middle of a slider sounds about half as loud (-12 dB).
+static func _slider_db(key: String) -> float:
+	var v := volume(key)
+	return maxf(linear_to_db(v * v), FLOOR_DB)
+
+
+func _duck(on: bool) -> void:
+	if on:
+		_ducker = get_instance_id()
+	elif _ducker == get_instance_id():
+		_ducker = 0
+	else:
+		return
+	_apply_sfx_volume()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_EXIT_TREE or what == NOTIFICATION_PREDELETE:
+		_duck(false)
+	if what == NOTIFICATION_PREDELETE:
+		_instances.erase(get_instance_id())
 
 
 static func _ensure_peak_limit() -> void:
@@ -228,9 +315,12 @@ const FLOOR_DB := -80.0
 func play(sound: String, at: Variant = null) -> void:
 	if not allows_position(at):
 		return
-	if sound == "hallelujah" and music_on and has_music("discovery"):
-		once("discovery")  # the original plays the flag house's Hallelujah as music, in full; the choir is for music off
-		return
+	if sound == "hallelujah":  # music, so silent with the music off
+		if not music_on:
+			return
+		if has_music("discovery"):
+			once("discovery")  # the original plays the flag house's Hallelujah in full; the choir stands in without it
+			return
 	if not _audible or not is_inside_tree() or not Progress.setting("sound", true):
 		return
 	if mix.start(sound, SoundMix.px(at) if at != null else null) == null:
@@ -407,12 +497,14 @@ static func _split(s: AudioStreamWAV, right: bool, loops: bool) -> AudioStreamWA
 
 ## Plays `key`'s music from `from` seconds in (ignored when it is already the music asked for). A looping piece plays
 ## until another is asked for; a once-only one plays out and leaves silence. While a piece plays `once`, the request
-## waits and plays when it is done.
+## waits and plays when it is done; "" (silence, for the victory film) cuts it off at once.
 func music(key: String, from: float = 0.0) -> void:
 	if key == _music_key:
 		return
 	_music_key = key
 	_music_from = from
+	if key == "":
+		_once_key = ""
 	if _once_key == "":
 		_play(key, from)
 
@@ -428,17 +520,20 @@ func once(key: String) -> void:
 
 func _play(key: String, from: float) -> void:
 	_music.stop()
+	_duck(false)
 	if not music_on or not _audible:
 		return
 	var s := _music_stream(key)
 	if s:
 		_ensure_peak_limit()
-		_music.volume_db = -8.0 if tabletop and key in ["discovery", "flag"] else (-18.0 if tabletop else -10.0)
+		_music.volume_db = FLAG_CUE_DB if key in FLAG_CUES else (-18.0 if tabletop else -10.0)
 		_music.stream = s
 		_music.play(from if from < s.get_length() else 0.0)
+		_duck(key in FLAG_CUES and volume(MUSIC_VOLUME) > 0.0)
 
 
 func _on_music_finished() -> void:
+	_duck(false)
 	if _once_key != "":
 		_once_key = ""
 		_play(_music_key, _music_from)
@@ -469,13 +564,8 @@ func _music_stream(key: String) -> AudioStream:
 
 
 func toggle_music() -> void:
-	music_on = not music_on
-	Progress.set_setting("music", music_on)
-	_once_key = ""
-	if music_on:
-		_play(_music_key, _music_from)
-	else:
-		_music.stop()
+	Progress.set_setting("music", not music_on)
+	apply_volumes()
 
 
 ## For tests that make an `Audio` play (headless, with `_audible` set): after stopping everything, waits until the audio

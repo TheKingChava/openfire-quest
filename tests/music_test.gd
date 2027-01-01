@@ -31,18 +31,23 @@ func _run() -> void:
 		var s := a._music_stream(key)
 		var loops := (s as AudioStreamMP3).loop if s is AudioStreamMP3 else (s as AudioStreamWAV).loop_mode != AudioStreamWAV.LOOP_DISABLED
 		_check(s != null and not loops, "%s plays once" % key)
-	_check((a._music_stream("pool") as AudioStreamMP3).loop, "the motor pool music loops")
+	var pool_track := a._music_stream("pool")
+	_check((pool_track as AudioStreamMP3).loop if pool_track is AudioStreamMP3 else (pool_track as AudioStreamWAV).loop_mode != AudioStreamWAV.LOOP_DISABLED,
+		"the motor pool music loops")
 	a.music("pool")
 	a.once("drums")
 	_check(a._once_key == "drums" and a._music_key == "pool", "the title: the drum roll first, Dies Irae after")
 	a.once("tank_death")
-	_check(a._once_key == "drums", "an ending with no cut (developer files) leaves the music alone")
+	if Audio.has_music("tank_death"):
+		_check(a._once_key == "tank_death", "an imported ending takes over")
+	else:
+		_check(a._once_key == "drums", "an ending with no cut (developer files) leaves the music alone")
+	var before := a._once_key
+	var voices := a.mix.voices.size()
 	a.music_on = false
 	a.play("hallelujah")
-	_check(a._once_key == "drums", "with the music off the choir sound stands in for the Hallelujah")
+	_check(a._once_key == before and a.mix.voices.size() == voices, "with the music off a flag house falls in silence")
 	a._music.stop()
-	for v in a._playing.keys():
-		a._stop(v)  # the choir
 	await Audio.let_go(self)  # let the mixer drop the stopped streams before quitting
 	a.queue_free()
 	_finish()

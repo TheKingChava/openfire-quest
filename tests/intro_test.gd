@@ -31,12 +31,15 @@ func _run() -> void:
 	_check(not Intro.wanted(), "Configure's Skip turns it off")
 	Progress.set_setting(Intro.SKIP_SETTING, false)
 
+	var was_sound: bool = Progress.setting("sound", true)
+	Progress.set_setting("sound", false)
 	# Left alone: 0.5 s black, the still's 0.5 + 2.5 + 0.5 s, the film's two frames.
 	var ended := [false]
 	var intro := _open(ended)
 	var frames := 0
 	var still_lit := 0
 	var film_seen := false
+	var film_heard := false
 	var lit_size := Vector2.ZERO
 	while not ended[0] and frames < 600:
 		await process_frame
@@ -46,10 +49,13 @@ func _run() -> void:
 				still_lit += 1
 			lit_size = lit_size.max(intro._still.size)
 			film_seen = film_seen or (intro._film.size == intro._stage.size and intro._film.visible and intro._film.texture != null)
+			film_heard = film_heard or (intro._film._player.stream != null and intro._film._player.bus == Audio.MUSIC_BUS)
 	_check(absi(frames - 249) <= 8, "it ends by itself after 4.1 s (%d frames)" % frames)
 	_check(absi(still_lit - 151) <= 3, "the still is fully lit for 2.5 s (%d frames)" % still_lit)
 	_check(lit_size.x >= 100.0 and lit_size.y >= 100.0, "the still fills the screen (%s)" % lit_size)
 	_check(film_seen, "the title film plays, as large")
+	_check(film_heard, "with Sound effects off the film keeps its soundtrack, on the Music bus")
+	Progress.set_setting("sound", was_sound)
 	await process_frame
 	_check(not is_instance_valid(intro), "and it is gone")
 

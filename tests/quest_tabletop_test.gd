@@ -29,6 +29,13 @@ class ResolutionProbe extends QuestTabletop:
 		original = use_original
 
 
+class PointerProbe extends QuestTabletop:
+	var clicks: Array[Vector2i] = []
+
+	func _click(button: MouseButton, pressed: bool) -> void:
+		clicks.append(Vector2i(button, int(pressed)))
+
+
 func _initialize() -> void:
 	var action_set := ActionMap.get_action_set(0)
 	_check(ActionMap.get_action_set_count() == 1, "one Quest action set loads")
@@ -395,7 +402,7 @@ func _test_tracked_spawn_path() -> void:
 
 ## Exercise the bound XR input through the real controllers, seat dispatch and tank tick, not just the heading maths.
 func _test_controller_path() -> void:
-	var controls := Tabletop.new()
+	var controls := PointerProbe.new()
 	controls.process_mode = Node.PROCESS_MODE_DISABLED
 	root.add_child(controls)
 	controls.set_process(false)
@@ -422,6 +429,7 @@ func _test_controller_path() -> void:
 		else:
 			controls.right_controller = controller
 	await process_frame
+	await _test_handed_pointer(controls, trackers)
 	var dispatcher := Game.new()
 	dispatcher.quest_controls = controls
 	var arena := RfmMap.blank()
@@ -433,6 +441,18 @@ func _test_controller_path() -> void:
 	tank.setup("tank", 0, world, stats["tank"], Vector2.ZERO)
 	var seat := Game.Seat.new()
 	seat.vehicle = tank
+	var saved_hand := controls.left_hand_mode()
+	controls.set_left_hand_mode(false)
+	trackers[0].set_input("drive", Vector2(0.7, 0.6))
+	trackers[0].set_input("secondary", 1.0)
+	trackers[1].set_input("aim", Vector2(0.8, 0.0))
+	trackers[1].set_input("primary", 0.0)
+	var original_input := controls.read_vehicle_input(tank)
+	controls.set_left_hand_mode(true)
+	_check(controls.read_vehicle_input(tank) == original_input and original_input["secondary"]
+		and not original_input["primary"] and original_input["turret"] > 0.0,
+		"switching pointing hands does not change driving, aiming, or weapon inputs")
+	controls.set_left_hand_mode(saved_hand)
 	for turn: float in [0.0, PI / 2]:
 		placed.rotation.y = turn
 		for side: Vector3 in [Vector3.BACK, Vector3.RIGHT]:
@@ -592,7 +612,7 @@ func _test_controller_path() -> void:
 		"chase-to-selection immediately shows the refreshed table and selector without gripping or resizing")
 	_check(((dispatcher.transform * controls._playable_center - head_pose.origin) * Vector3(1, 0, 1)).normalized().is_equal_approx(-head_pose.basis.z),
 		"returning from recentered chase puts the tabletop ahead of the seated player")
-	await _test_follow_and_wrist(controls, dispatcher, tank, seat, world, stats, trackers[0])
+	await _test_follow_and_wrist(controls, dispatcher, tank, seat, world, stats, trackers[0], trackers[1])
 	var configured := {"opened": false}
 	dispatcher.configure_requested.connect(func() -> void: configured["opened"] = true)
 	var receiver := PauseInput.new()
@@ -653,8 +673,74 @@ func _test_controller_path() -> void:
 	controls.free()
 
 
-func _test_follow_and_wrist(controls: Tabletop, dispatcher: Game, tank: Vehicle, seat: Game.Seat, world: MapWorld, stats: Dictionary, left: XRPositionalTracker) -> void:
+func _test_handed_pointer(controls: PointerProbe, trackers: Array[XRControllerTracker]) -> void:
+	var previous := controls.left_hand_mode()
+	controls.set_left_hand_mode(false)
+	_check(not controls.left_hand_mode() and controls._pointing_controller() == controls.right_controller,
+		"default mode points with the right controller")
+	var saved_game := controls._game
+	controls._game = null
+	controls._window = root
+	controls._panel = controls._make_panel(root)
+	controls.add_child(controls._panel)
+	controls._panel.transform = Transform3D.IDENTITY
+	controls._panel_placed = true
+	controls._laser = controls._make_laser()
+	controls.add_child(controls._laser)
+	trackers[0].set_pose("aim", Transform3D(Basis.IDENTITY, Vector3(-0.2, 0, 1)), Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_HIGH)
+	trackers[1].set_pose("aim", Transform3D(Basis.IDENTITY, Vector3(0.2, 0, 1)), Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_HIGH)
+	await process_frame
+	controls._point(0.0)
+	_check(controls._pointed.x > root.get_visible_rect().size.x * 0.5, "default pointer uses the right tracked pose")
+	trackers[1].set_input("primary", 1.0)
+	controls._process(0.0)
+	_check(controls._clicking and not bool(controls._button_states.get("primary", false)), "right pointing click consumes right trigger")
+	trackers[0].set_input("secondary", 1.0)
+	controls.set_left_hand_mode(true)
+	var fresh := Tabletop.new()
+	_check(fresh.left_hand_mode(), "left-hand mode is persisted for new tabletop instances")
+	fresh.free()
+	_check(not controls._clicking and not controls._laser.visible and controls.clicks.back() == Vector2i(MOUSE_BUTTON_LEFT, 0),
+		"switching hands releases an active click and hides the old laser")
+	controls._process(0.0)
+	_check(not controls._clicking and controls._pointed.x < root.get_visible_rect().size.x * 0.5
+		and not bool(controls._button_states.get("secondary", false)),
+		"left pose takes over without a spurious held-trigger click or secondary menu action")
+	trackers[0].set_input("secondary", 0.0)
+	trackers[1].set_input("primary", 0.0)
+	controls._process(0.0)
+	trackers[0].set_input("secondary", 1.0)
+	controls._process(0.0)
+	_check(controls._clicking and not bool(controls._button_states.get("secondary", false)),
+		"left trigger clicks without also sending the secondary joy button")
+	trackers[1].set_input("aim", Vector2(0, 1))
+	controls._scroll_wait = 0.0
+	controls._process(0.0)
+	_check(controls.clicks.has(Vector2i(MOUSE_BUTTON_WHEEL_UP, 1)), "right stick still scrolls in left-hand mode")
+	trackers[1].set_pose("aim", Transform3D(Basis.IDENTITY, Vector3(2, 0, 1)), Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_HIGH)
+	await process_frame
+	_check(controls._pointing_controller() == controls.left_controller and controls._point(1.0),
+		"an off-panel right controller does not steal the left pointer")
+	controls.set_left_hand_mode(false)
+	_check(not controls._clicking, "switching back releases a left-hand click")
+	controls.set_left_hand_mode(previous)
+	trackers[0].set_input("secondary", 0.0)
+	trackers[1].set_input("primary", 0.0)
+	trackers[1].set_input("aim", Vector2.ZERO)
+	for tracker in trackers:
+		tracker.set_pose("aim", Transform3D.IDENTITY, Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_HIGH)
+	controls._panel.free()
+	controls._panel = null
+	controls._laser.free()
+	controls._laser = null
+	controls._game = saved_game
+	await process_frame
+
+
+func _test_follow_and_wrist(controls: Tabletop, dispatcher: Game, tank: Vehicle, seat: Game.Seat, world: MapWorld, stats: Dictionary, left: XRPositionalTracker, right: XRPositionalTracker) -> void:
 	var previous: Variant = Progress.setting(Tabletop.FOLLOW_SETTING, false)
+	var previous_hand := controls.left_hand_mode()
+	controls.set_left_hand_mode(false)
 	controls._chase_requested = false
 	controls._window = root
 	seat.state = Game.State.DRIVING
@@ -727,8 +813,31 @@ func _test_follow_and_wrist(controls: Tabletop, dispatcher: Game, tank: Vehicle,
 	var material := (controls._wrist.mesh as QuadMesh).material as StandardMaterial3D
 	_check(controls._wrist.visible and material.uv1_scale.y < 0.5 and (controls._wrist.mesh as QuadMesh).size.x <= 0.25,
 		"the chase view wears the dashboard on the left wrist")
+	_check(controls._wrist.position.is_equal_approx(controls.left_controller.transform * Vector3(0.0, 0.06, 0.1)),
+		"default dashboard follows the left tracked pose")
+	right.set_pose("aim", Transform3D(Basis.IDENTITY, Vector3(0.4, 1.0, -0.5)), Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_HIGH)
+	await process_frame
+	controls.set_left_hand_mode(true)
+	controls._update_wrist(head)
+	_check(controls._wrist.visible and controls._wrist.position.is_equal_approx(controls.right_controller.transform * Vector3(0.0, 0.06, 0.1)),
+		"switching during chase moves the dashboard to the right wrist")
+	right.invalidate_pose("aim")
+	await process_frame
+	controls._update_wrist(head)
+	_check(not controls._wrist.visible, "dashboard hides when the selected wrist loses tracking")
+	right.set_pose("aim", Transform3D(Basis.IDENTITY, Vector3(0.4, 1.0, -0.5)), Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_HIGH)
+	await process_frame
+	controls._update_wrist(head)
+	_check(controls._wrist.visible, "dashboard reattaches when right wrist tracking returns")
 	controls._chasing = false
 	controls._update_wrist(head)
+	_check(not controls._wrist.visible, "dashboard hides when returning to tabletop")
+	controls._chasing = true
+	controls._update_wrist(head)
+	_check(controls._wrist.visible and controls._wrist_controller() == controls.right_controller,
+		"dashboard reattaches to the selected wrist after returning to chase")
+	controls._chasing = false
+	controls.set_left_hand_mode(previous_hand)
 	controls._wrist.free()
 	controls._wrist = null
 	seat.view = null

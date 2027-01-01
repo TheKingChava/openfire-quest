@@ -13,6 +13,7 @@ const HOLD := 0.5
 const FADE := 0.833
 
 var team := 0
+var enemy_team := -1
 var _wash := ColorRect.new()
 var _viewport := SubViewport.new()
 var _skull := Node3D.new()
@@ -82,7 +83,7 @@ func _sync_skull(force: bool = false) -> void:
 	_original_frames.clear()
 	_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED if _original else (SubViewport.UPDATE_ALWAYS if visible else SubViewport.UPDATE_ONCE)
 	if _original:
-		var winner := 1 - team if team < 2 else 0
+		var winner := enemy_team if enemy_team >= 0 else (1 - team if team < 2 else 0)
 		for frame in OriginalArt.SKULL_FRAMES:
 			var image := OriginalArt.skull_picture(frame, winner)
 			if image == null:
@@ -123,7 +124,7 @@ func _build_skull() -> void:
 	for i in 6:
 		k.box(Vector3(-0.38 + i * 0.152, -0.6, 0.72), Vector3(0.12, 0.18, 0.08), Color(0.97, 0.95, 0.88))  # upper teeth
 	# Army helmet in the winning side's colours (brown dies → green skull), tipped back a little.
-	var paint := Models.team_color(1 - team if team < 2 else 0)
+	var paint := Models.team_color(enemy_team if enemy_team >= 0 else (1 - team if team < 2 else 0))
 	var helmet := Basis(Vector3.RIGHT, -0.18)
 	k.cylinder(Vector3(0, 0.55, -0.05), 1.15, 0.65, 0.75, 12, paint, helmet, paint.lightened(0.08))
 	k.cylinder(Vector3(0, 0.5, -0.05), 1.35, 1.3, 0.08, 12, paint.darkened(0.2), helmet)  # brim

@@ -99,8 +99,8 @@ static func chosen() -> Array:
 
 ## `choice`: preset indices [team 0, team 1], or up to four of them. Anything invalid or a clash falls back to the
 ## defaults. Team meshes are cached by team number, so they are dropped when the colours change.
-static func use(choice: Array) -> void:
-	var next := sanitize(choice)
+static func use(choice: Array, teams: Array = []) -> void:
+	var next := sanitize(choice, teams)
 	if next == _chosen:
 		return
 	_chosen = next
@@ -109,7 +109,17 @@ static func use(choice: Array) -> void:
 	Projectiles.forget_meshes()
 
 
-static func sanitize(choice: Array) -> Array:
+static func sanitize(choice: Array, teams: Array = []) -> Array:
+	if not teams.is_empty():
+		if not OnlineMatch.valid_teams(teams) or choice.size() != 4:
+			return DEFAULT.duplicate()
+		var pair := [choice[teams.find(0)], choice[teams.find(1)]]
+		if sanitize(pair) != pair:
+			return DEFAULT.duplicate()
+		for i in 4:
+			if choice[i] != pair[teams[i]]:
+				return DEFAULT.duplicate()
+		return choice.duplicate()
 	if choice.size() < 2 or choice.size() > 4:
 		return DEFAULT.duplicate()
 	var out := []

@@ -1085,6 +1085,10 @@ func _random_entry(seed_value: int, player_mode: String, options: Dictionary = {
 	var made := MapGenerator.make(seed_value, 1 if solo else 2, options)
 	var e := {"id": id, "name": "Random map %d" % seed_value, "playerMode": player_mode, "level": RANDOM_LEVEL,
 		"path": "", "rfm": made.map if made else null, "kind": made.describe() if made else ""}
+	e["players"] = int(options.get("players", 2))
+	e["team_mode"] = e["players"] == 4 and bool(options.get("teams", false))
+	if e["team_mode"]:
+		e["kind"] += " · 2 shared team bases"
 	_random_maps = {id: e}  # keep only the latest
 	return e
 
@@ -1248,6 +1252,7 @@ func _choose_map(mode: int) -> void:
 		var options := _random_options()
 		if host:
 			options["players"] = _random_players()
+			options["teams"] = _random_players() == 4 and bool(Progress.setting("online_2v2", false))
 		entries = [_random_entry(_random_seed, player_mode, options)]
 		_selected = entries[0]
 		tab_title = "Generated map · %d players" % _random_players() if generated_lobby else "★ Random map"
@@ -1350,9 +1355,6 @@ func _choose_map(mode: int) -> void:
 			multi_row.add_child(option_set.call("players", "Players", ["2", "3", "4"], players - 2,
 				func(i: int) -> void: Progress.set_setting("random_players", i + 2),
 				"Players · three or four on one island: the first to take any enemy flag wins"))
-			if players > 2:
-				multi_row.add_child(option_set.call("fog", "Fog of war", ["Off", "On"], int(bool(Progress.setting("fog_of_war", false))),
-					func(i: int) -> void: Progress.set_setting("fog_of_war", i == 1), "Fog of war · on: enemies show only where you've looked"))
 			rows.add_child(_gap(4))
 			rows.add_child(multi_row)
 		rows.add_child(_gap(8))
@@ -1429,15 +1431,16 @@ func _choose_map(mode: int) -> void:
 	elif _level == CUSTOM_LEVEL:
 		note = "Maps you saved from the map editor."
 	info.add_child(Kit.text(note, 14, Kit.TEXT_DIM))
-	if _quest_tabletop:
+	if _quest_tabletop or host:
 		if mode in [Game.Mode.SOLO, Game.Mode.VS_CPU]:
 			info.add_child(_gap(10))
 			info.add_child(MenuParts.caption("Your colour · " + TeamPalette.team_name(0)))
 			info.add_child(_swatches(0, mode))
 		info.add_child(_gap(10))
 		info.add_child(MenuParts.caption("Fog of war"))
-		info.add_child(MenuParts.chips(["Off", "On"], 1 if bool(Progress.setting("fog_of_war", false)) else 0,
-			func(i: int) -> void: Progress.set_setting("fog_of_war", i == 1), 16, "quest-fog"))
+		var fog_key := "online_fog_of_war" if host else "fog_of_war"
+		info.add_child(MenuParts.chips(["Off", "On"], int(bool(Progress.setting(fog_key, host))),
+			func(i: int) -> void: Progress.set_setting(fog_key, i == 1), 16, "quest-fog"))
 	if _quest_tabletop and mode == Game.Mode.VS_CPU:
 		info.add_child(_gap(10))
 		info.add_child(MenuParts.caption("Computer skill"))
@@ -1758,8 +1761,16 @@ func _show_online() -> void:
 		Progress.set_setting("random_players", i + 2)
 		_show_online(), 18, "host-players"))
 	radio.add_child(_gap(10))
+	if _random_players() == 4:
+		radio.add_child(MenuParts.caption("Match"))
+		radio.add_child(MenuParts.chips(["Free-for-all", "2v2"], int(bool(Progress.setting("online_2v2", false))), func(i: int) -> void:
+			Progress.set_setting("online_2v2", i == 1)
+			_show_online(), 18, "host-teams"))
+		radio.add_child(_gap(10))
 	if _random_players() > 2:
-		radio.add_child(Kit.text("Three and four player lobbies use generated maps. Everyone picks a colour; first enemy flag home wins.", 17))
+		radio.add_child(Kit.text("Generated 2v2 maps have two shared bases. Choose teams and shared colours in the lobby; each team shares a fleet."
+			if _random_players() == 4 and bool(Progress.setting("online_2v2", false))
+			else "Three and four player lobbies use generated maps. Everyone picks a colour; first enemy flag home wins.", 17))
 	radio.add_child(Kit.text("You pick your side, the ceasefire and the map. The field radio then gives you a short code for the other player to type in.", 17))
 	radio.add_child(_gap(10))
 	radio.add_child(Kit.text("On the same network they'll find your game in their list, and without the internet you can give them this %s's address instead." % ("headset" if _quest_tabletop else "computer"), 15, Kit.TEXT_DIM))
@@ -1924,8 +1935,8 @@ func _match_summary(parent: VBoxContainer, entry: Dictionary) -> void:
 		["Ceasefire", "Off" if minutes == 0 else "%d min" % minutes]]
 	var sides := OnlineLobby.sides_of(entry)
 	if sides > 2:
-		lines[3] = ["Players", "%d · each picks a colour" % sides]
-		lines.append(["Fog of war", "On" if bool(Progress.setting("fog_of_war", false)) else "Off"])
+		lines[3] = ["Players", "4 · two teams share colours and fleets" if bool(entry.get("team_mode", false)) else "%d · each picks a colour" % sides]
+	lines.append(["Fog of war", "On" if bool(Progress.setting("online_fog_of_war", true)) else "Off"])
 	for l in lines:
 		parent.add_child(MenuParts.table_row([MenuParts.line(l[0], 16), MenuParts.line(l[1], 16)], [1.0, 1.4], false, 5))
 
@@ -2029,7 +2040,7 @@ func _show_settings(section: String = "") -> void:
 			bar.set_hint("Debug · saved on this machine; a release build ignores it")
 		_:
 			_build_sound(v)
-			bar.set_hint("Sound · takes effect from the next match")
+			bar.set_hint("Sound · changes apply immediately")
 	_focus(tabs.get_child(at))
 
 
@@ -2060,6 +2071,11 @@ const ACTION_NAMES := {
 ## Every action's key for player 1 and player 2 as keycaps; click one, then press the new key (Esc cancels).
 func _build_controls(v: VBoxContainer) -> void:
 	if _quest_tabletop:
+		_setting(v, "Left-hand mode", _on_off(_quest_tabletop.left_hand_mode(),
+			func(on: bool) -> void:
+				_quest_tabletop.set_left_hand_mode(on)
+				_show_settings.call_deferred("controls"), "left-hand"),
+			"Point at menus with the left controller; dashboard on the right wrist. Driving and weapons stay unchanged.")
 		var diagram := TextureRect.new()
 		diagram.name = "QuestControlsDiagram"
 		diagram.texture = preload("res://assets/quest_controls.png")
@@ -2072,7 +2088,10 @@ func _build_controls(v: VBoxContainer) -> void:
 		for section: Dictionary in data["sections"]:
 			v.add_child(MenuParts.caption(section["title"], 20))
 			for row: Array in section["rows"]:
-				var item := MenuParts.table_row([MenuParts.line(row[0], 18), MenuParts.line(row[1], 18)], [1.0, 2.4], false, 3)
+				var control := str(row[0])
+				if _quest_tabletop.left_hand_mode() and control == "Point + right trigger":
+					control = "Point + left trigger"
+				var item := MenuParts.table_row([MenuParts.line(control, 18), MenuParts.line(row[1], 18)], [1.0, 2.4], false, 3)
 				for label: Label in item.get_child(0).get_children():
 					label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 					label.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
@@ -2254,10 +2273,38 @@ func _pick_graphics(i: int) -> void:
 
 
 func _build_sound(v: VBoxContainer) -> void:
-	_setting(v, "Sound effects", _on_off(bool(Progress.setting("sound", true)), func(on: bool) -> void: Progress.set_setting("sound", on), "sound"))
-	_setting(v, "Music", _on_off(bool(Progress.setting("music", true)), func(on: bool) -> void: Progress.set_setting("music", on), "music"))
+	_setting(v, "Master Volume", _volume_slider(Audio.MASTER_VOLUME))
+	_setting(v, "Music", _volume_slider(Audio.MUSIC_VOLUME, "music"))
+	_setting(v, "Sound Effects", _volume_slider(Audio.SFX_VOLUME, "sound"))
 	v.add_child(_gap(12))
-	v.add_child(Kit.text("Takes effect from the next match.", 14, Kit.TEXT_DIM))
+	v.add_child(Kit.text("Changes apply immediately. Master scales both categories without changing their saved levels.", 14, Kit.TEXT_DIM))
+
+
+func _volume_slider(key: String, mute_key: String = "") -> HBoxContainer:
+	var row := HBoxContainer.new()
+	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_theme_constant_override("separation", 12)
+	var slider := HSlider.new()
+	slider.name = key
+	slider.min_value = 0
+	slider.max_value = 1
+	slider.step = 0.01
+	slider.value = Audio.volume(key)
+	slider.custom_minimum_size = Vector2(240, 40)
+	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	slider.set_meta("focus_key", key)
+	row.add_child(slider)
+	var percent := MenuParts.figure("%d%%" % roundi(slider.value * 100), 18)
+	percent.custom_minimum_size.x = 54
+	row.add_child(percent)
+	slider.value_changed.connect(func(value: float) -> void:
+		Audio.set_volume(key, value)
+		percent.text = "%d%%" % roundi(value * 100))
+	if mute_key != "":
+		row.add_child(_on_off(bool(Progress.setting(mute_key, true)), func(on: bool) -> void:
+			Progress.set_setting(mute_key, on)
+			Audio.apply_volumes(), mute_key))
+	return row
 
 
 func _set_update_message(text: String) -> void:
@@ -2406,7 +2453,7 @@ func _start(entry: Dictionary, mode: int) -> bool:
 		TeamPalette.use(TeamPalette.training())
 	elif mode != Game.Mode.CLIENT:
 		if mode == Game.Mode.HOST and not _lobby.match_info.is_empty():
-			TeamPalette.use(_lobby.match_info["colors"])
+			TeamPalette.use(_lobby.match_info["colors"], _lobby.match_info.get("teams", []))
 		else:
 			TeamPalette.use(_online_colors if mode == Game.Mode.HOST and _online_colors.size() == 2 else TeamPalette.saved())
 	_use_look()
@@ -2426,7 +2473,8 @@ func _start(entry: Dictionary, mode: int) -> bool:
 	_game.ai_difficulty = AI_LEVELS.find(_args["ai"]) if _args.has("ai") and _args["ai"] in AI_LEVELS else clampi(int(Progress.setting("ai_difficulty", 1)), 0, 2)
 	if _args.get("autoplay", "true") != "true":
 		_game.autoplay_mode = _args["autoplay"]
-	_game.fog_of_war = _host_fog if mode == Game.Mode.CLIENT else bool(Progress.setting("fog_of_war", false))
+	_game.fog_of_war = _host_fog if mode == Game.Mode.CLIENT else bool(Progress.setting(
+		"online_fog_of_war" if mode == Game.Mode.HOST else "fog_of_war", mode == Game.Mode.HOST))
 	if mode in [Game.Mode.HOTSEAT, Game.Mode.VS_CPU, Game.Mode.HOST]:
 		_game.ceasefire_sec = 60.0 * float(_args.get("ceasefire", Progress.setting("ceasefire_min", 0)))
 	add_child(_game)
@@ -2447,6 +2495,7 @@ func _start(entry: Dictionary, mode: int) -> bool:
 		_game.local_slot = int(lobby["slot"])
 		_game.peer_slots = (lobby.get("peer_slots", {}) as Dictionary).duplicate()
 		_game.fog_of_war = bool(lobby["fog"])
+		_game.player_teams = (lobby.get("teams", []) as Array).duplicate()
 	var load_from := Time.get_ticks_msec()
 	if not _game.start(entry, mode):
 		_back_to_menu("Could not load the map %s." % entry.get("name", entry.get("id", "")))
@@ -2878,7 +2927,7 @@ func _on_peer_connected(id: int) -> void:
 func _begin_online(id: int, colors: Array) -> void:
 	var bytes := _map_bytes(_pending_map)
 	var payload := OnlineMatch.quest_payload(_pending_map, bytes) if _quest_tabletop else OnlineMatch.payload(_pending_map, bytes)
-	payload["fog_of_war"] = bool(Progress.setting("fog_of_war", false))
+	payload["fog_of_war"] = bool(Progress.setting("online_fog_of_war", true))
 	rpc_id(id, "net_begin", payload, Progress.player_name(0), colors, FollowCamera.style_wanted())
 	_stop_radio()
 	_online_colors = colors
@@ -2954,11 +3003,15 @@ func net_color(color: int) -> void:
 ## The host's match: its map (`OnlineMatch.payload`), name, team colours and follow camera (for both players).
 @rpc("authority", "call_remote", "reliable")
 func net_begin(info: Dictionary, host_name: String = "", colors: Array = [], camera: String = "", lobby: Dictionary = {}) -> void:
+	if bool(info.get("team_mode", false)) and (not OnlineMatch.valid_teams(lobby.get("teams", []))
+			or TeamPalette.sanitize(colors, lobby.get("teams", [])) != colors):
+		_back_to_menu("The host sent invalid team colours or team assignments.")
+		return
 	_lobby.match_info = lobby
 	_peer_name = host_name
 	_host_camera = camera
 	_host_fog = bool(info.get("fog_of_war", false))
-	TeamPalette.use(colors)
+	TeamPalette.use(colors, lobby.get("teams", []))
 	var entry := OnlineMatch.entry_from(info)
 	if not entry.is_empty() and not entry.has("rfm"):
 		entry = _map_by_id(entry["id"], true)  # sent without its tiles: our own copy (a random map: from its seed)

@@ -63,6 +63,8 @@ class Seat:
 	var slot := 0
 	var team := 0
 	var lives := {}
+	## In a team match, a launch reserves one vehicle until it is lost or returned.
+	var fleet_reserved := false
 	var vehicle: Vehicle
 	var state := State.POOL
 	var pad := Vector2.ZERO
@@ -152,6 +154,24 @@ var names: Array = ["Player 1", "Player 2"]
 var local_slot := 1
 ## Online host, three or four players: each guest's peer id -> seat slot.
 var peer_slots := {}
+## Seat IDs remain distinct; teammates share ownership and the same palette pick.
+var player_teams: Array = []
+
+
+func team_match() -> bool:
+	return player_teams.size() == 4
+
+
+func same_team(a: int, b: int) -> bool:
+	return a == b or (team_match() and a >= 0 and b >= 0 and a < 4 and b < 4 and player_teams[a] == player_teams[b])
+
+
+func flag_team(player: int) -> int:
+	return player_teams.find(player_teams[player]) if team_match() else player
+
+
+func team_title(player: int) -> String:
+	return "Team A" if player_teams[player] == 0 else "Team B"
 ## "flag" (default) attacks the enemy flag building; "home" drives out and back into the bunker.
 var autoplay_mode := "flag"
 ## Versus computer: 0 easy, 1 normal, 2 hard.
@@ -228,9 +248,16 @@ func start(entry: Dictionary, p_mode: int = Mode.SOLO) -> bool:
 	if rfm == null:
 		push_error("Could not load map %s" % entry.get("path", entry.get("id", "")))
 		return false
+	if not player_teams.is_empty() and (not OnlineMatch.valid_teams(player_teams) or not bool(entry.get("team_mode", false))):
+		push_error("Invalid shared-team match configuration.")
+		return false
 	var f := FileAccess.open("res://data/vehicle-stats.json", FileAccess.READ)
 	vehicle_stats = JSON.parse_string(f.get_as_text())["vehicles"]
 	world.load_rfm(rfm)
+	if team_match():
+		while world.bunkers.size() < 4:
+			world.bunkers.append([])
+			world.flag_buildings.append([])
 	if quest_controls:
 		# The tabletop's sea stops a few tiles round the islands, which are centred on the table.
 		var land := world.land_rect().grow(TABLETOP_SEA_TILES)
@@ -254,11 +281,13 @@ func start(entry: Dictionary, p_mode: int = Mode.SOLO) -> bool:
 	turrets.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_ON  # moves in the physics tick
 	add_child(turrets)
 	turrets.setup(world, projectiles)
+	turrets.allied = same_team
 	turrets.drone_at = hazards.drone_at
 	troops.name = "Troops"
 	troops.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_ON  # moves in the physics tick
 	add_child(troops)
 	troops.setup(world, projectiles)
+	troops.allied = same_team
 	troops.sfx.connect(_sfx_all)
 	turrets.troops_meet = troops.round_meets
 	turrets.flag_meets = flag_meets_round
@@ -292,9 +321,11 @@ func start(entry: Dictionary, p_mode: int = Mode.SOLO) -> bool:
 		seat.team = i
 		seat.name = str(names[i]) if i < names.size() else "Player %d" % (i + 1)
 		seat.lives = {"jeep": rfm.jeep_lives, "helicopter": rfm.helicopter_lives, "tank": rfm.tank_lives, "asv": rfm.asv_lives}
+		if team_match() and flag_team(i) != i:
+			seat.lives = seats[flag_team(i)].lives
 		seat.start_lives = seat.lives.duplicate()
 		seat.sel = KINDS.find("tank")  # the remake's default bay
-		var bunkers: Array = world.bunkers[seat.team]
+		var bunkers: Array = world.bunkers[flag_team(seat.team)]
 		seat.has_pad = not bunkers.is_empty()
 		if seat.has_pad:
 			var b: Vector2i = bunkers[0]
@@ -481,6 +512,8 @@ func _build_views() -> void:
 			continue
 		var view := PlayerView.new()
 		view.name = "View%d" % (seat.slot + 1)
+		if team_match():
+			view.death.enemy_team = flag_team(player_teams.find(1 - player_teams[seat.team]))
 		row.add_child(view)
 		view.setup(seat.slot, seat.team, world, vehicle_stats, rfm.map_name, seat.bindings, solo_view, quest_controls != null)
 		view.camera.pane = -1 if solo_view else view.get_index()
@@ -488,7 +521,7 @@ func _build_views() -> void:
 		var spawn := seat.pad if seat.has_pad else Vector2.ZERO
 		view.camera.snap_to(MapWorld.to_3d(spawn.x, spawn.y))
 		seat.view = view
-		view.set_player_name(seat.name)
+		view.set_player_name("%s · %s" % [seat.name, team_title(seat.team)] if team_match() else seat.name)
 		view.show_name_tag(mode != Mode.SOLO)
 
 
@@ -559,7 +592,7 @@ func _add_fog() -> void:
 		if seat.local:
 			if seat.has_pad:
 				fog.reveal(seat.pad, FogOfWar.HOME_RADIUS)
-			fog.reveal_owned(world, seat.team)
+			fog.reveal_owned(world, flag_team(seat.team))
 	_fog = fog
 
 
@@ -567,6 +600,10 @@ func _add_fog() -> void:
 
 
 func _enter_pool(seat: Seat, msg: String) -> void:
+	if team_match() and seat.fleet_reserved:
+		if seat.vehicle and not seat.vehicle.is_destroyed():
+			seat.lives[seat.vehicle.kind] += 1
+		seat.fleet_reserved = false
 	seat.state = State.POOL
 	seat.pool_light = 0
 	if seat.vehicle:
@@ -576,12 +613,15 @@ func _enter_pool(seat: Seat, msg: String) -> void:
 	if seat.lives.get(KINDS[seat.sel], 0) <= 0:
 		_cycle(seat, 1)
 	if mode != Mode.CLIENT and _no_lives_left(seat):
-		if seats.size() <= 2:
+		if team_match():
+			_check_team_loss(seat)
+		elif seats.size() <= 2:
 			_win_reason = "vehicles"
 			_win(1 - seat.team)
 		else:
 			_eliminate(seat, "Out of vehicles: you are out of the match.")
-		return
+		if not team_match() or result >= 0:
+			return
 	if seat.view:
 		seat.view.show_pool(seat.lives, seat.sel, msg)
 	_update_music()
@@ -597,10 +637,24 @@ func _eliminate(seat: Seat, msg: String) -> void:
 	if seat.view:
 		seat.view.show_pool(seat.lives, seat.sel, msg)
 	var left := seats.filter(func(s: Seat) -> bool: return not s.out)
-	if left.size() == 1:
+	if left.size() == 1 and not team_match():
 		_win_reason = "vehicles"
 		_win(left[0].team)
+	elif team_match():
+		_check_team_loss(seat)
 	_update_music()
+
+
+## A waiting player can deploy again if their teammate returns a vehicle.
+func _check_team_loss(seat: Seat) -> void:
+	var members := seats.filter(func(s: Seat) -> bool: return same_team(s.team, seat.team))
+	var connected := members.filter(func(s: Seat) -> bool: return not s.out)
+	var reserved := connected.any(func(s: Seat) -> bool: return s.fleet_reserved)
+	if connected.is_empty() or (_no_lives_left(seat) and not reserved):
+		var enemy := seats.filter(func(s: Seat) -> bool: return not same_team(s.team, seat.team))
+		if not enemy.is_empty():
+			_win_reason = "vehicles"
+			_win(enemy[0].team)
 
 
 ## Online host, three or four players: a guest left; its side is out and the match goes on.
@@ -614,8 +668,11 @@ func drop_player(slot: int) -> void:
 		seat.vehicle = null
 	seat.input_queue.clear()
 	seat.input = {}
-	for kind in seat.lives:
-		seat.lives[kind] = 0
+	if team_match():
+		seat.fleet_reserved = false
+	else:
+		for kind in seat.lives:
+			seat.lives[kind] = 0
 	_eliminate(seat, "%s left the match." % seat.name)
 
 
@@ -681,9 +738,16 @@ func pool_action(seat: Seat, action: String, arg: int = 0) -> void:
 ## The chosen vehicle drives onto the bunker lift and rides up; it appears on the pad once the pool has faded out
 ## (`MotorPool.launch_plan`).
 func _begin_launch(seat: Seat, kind: String) -> void:
+	if _shared_pad_busy(seat):
+		seat.pool_msg = "Your teammate is using the shared lift. Wait until it is clear."
+		_sfx_seat(seat, "OUTAMMO")
+		return
 	if seat.lives.get(kind, 0) <= 0 or not seat.has_pad:
 		_sfx_seat(seat, "OUTAMMO")
 		return
+	if team_match():
+		seat.lives[kind] -= 1
+		seat.fleet_reserved = true
 	seat.state = State.LAUNCHING
 	seat.launch_kind = kind
 	seat.launch_tick = 0
@@ -692,9 +756,25 @@ func _begin_launch(seat: Seat, kind: String) -> void:
 
 
 func deploy(seat: Seat, kind: String) -> void:
-	if seat.lives.get(kind, 0) <= 0 or not seat.has_pad:
-		_sfx_seat(seat, "OUTAMMO")
+	if _shared_pad_busy(seat):
+		seat.pool_msg = "Your teammate is using the shared lift. Wait until it is clear."
+		if team_match() and seat.fleet_reserved:
+			seat.lives[seat.launch_kind] += 1
+			seat.fleet_reserved = false
+		seat.state = State.POOL
+		seat.pool_light = 0
+		if seat.view:
+			seat.view.pool.set_active(false)
+			seat.view.show_pool(seat.lives, seat.sel, seat.pool_msg)
 		return
+	if (not seat.fleet_reserved and seat.lives.get(kind, 0) <= 0) or not seat.has_pad:
+		_sfx_seat(seat, "OUTAMMO")
+		seat.state = State.POOL
+		return
+	if team_match() and not seat.fleet_reserved:
+		seat.lives[kind] -= 1
+		seat.fleet_reserved = true
+	seat.launch_kind = kind
 	seat.deploys += 1
 	seat.kinds_used[kind] = true
 	var v := _spawn_vehicle(seat, kind)
@@ -717,6 +797,19 @@ func deploy(seat: Seat, kind: String) -> void:
 				var a := TAU * i / 6.0
 				fx.puff(MapWorld.to_3d(seat.pad.x + cos(a) * 1.8, seat.pad.y + sin(a) * 1.8, 0.2), 0.6, Scenery.dust(Color(0.85, 0.75, 0.58, 0.6)), 1.0))
 	_update_music()
+
+
+func _shared_pad_busy(seat: Seat) -> bool:
+	if not team_match():
+		return false
+	for other in seats:
+		if other == seat or not same_team(other.team, seat.team):
+			continue
+		if other.state in [State.LAUNCHING, State.LOWERING]:
+			return true
+		if other.vehicle and not other.vehicle.drowned and Vector2(other.vehicle.x, other.vehicle.z).distance_to(seat.pad) < PAD_ARM_DIST:
+			return true
+	return false
 
 
 func _spawn_vehicle(seat: Seat, kind: String) -> Vehicle:
@@ -1009,6 +1102,8 @@ func _pad_request(seat: Seat, input: Dictionary) -> bool:
 ## Whether a fire button would take this seat's vehicle down into its bunker now (the pad lights up while it does).
 func _can_go_down(seat: Seat) -> bool:
 	var v := seat.vehicle
+	if _shared_pad_busy(seat):
+		return false
 	if not seat.has_pad or v == null or v.is_destroyed() or v.is_landing() or seat.state != State.DRIVING:
 		return false
 	if v.rising > 0.0 or v.leaving > 0:
@@ -1124,7 +1219,10 @@ const DEATH_RECORD := {"tank": "deathTank", "helicopter": "deathTank", "jeep": "
 
 
 func _on_destroyed(v: Vehicle, seat: Seat) -> void:
-	seat.lives[v.kind] = maxi(0, seat.lives[v.kind] - 1)
+	if team_match() and seat.fleet_reserved:
+		seat.fleet_reserved = false
+	else:
+		seat.lives[v.kind] = maxi(0, seat.lives[v.kind] - 1)
 	seat.lost += 1
 	var at := MapWorld.to_3d(v.x, v.z, v.altitude)
 	if v.drowned:
@@ -1221,7 +1319,7 @@ func _on_cell_changed(col: int, row: int) -> void:
 ## their vehicle is within 320 px (40 units, `sub_4270B0`). Only that player's view moves.
 func _flag_look(flag_team: int, at: Vector2) -> void:
 	for seat in seats:
-		if seat.team == flag_team or seat.vehicle == null or not is_instance_valid(seat.vehicle):
+		if same_team(seat.team, flag_team) or seat.vehicle == null or not is_instance_valid(seat.vehicle):
 			continue
 		if Vector2(seat.vehicle.x, seat.vehicle.z).distance_to(at) >= 320.0 / MapWorld.PX_PER_WORLD:
 			continue
@@ -1254,7 +1352,7 @@ func _release_flag(seat: Seat) -> void:
 		if flag["state"] != "carried" or flag["carrier"] != seat.slot:
 			continue
 		flag["carrier"] = -1
-		if team == seat.team:
+		if same_team(team, seat.team):
 			_rehide_flag(team)
 		else:
 			flag["state"] = "ground"
@@ -1404,7 +1502,7 @@ func _update_flags() -> void:
 					flag["state"] = "ground"
 					flag["carrier"] = -1
 					flag["pos"] = Vector2(v.x, v.z) - Vector2(sin(v.heading), cos(v.heading)) * 2.5
-					if v.carrying_own_flag and flag == flags[seat.team]:
+					if v.carrying_own_flag and flag == flags[flag_team(seat.team)]:
 						seat.moved_flag = true
 					v.carrying_flag = false
 					v.carrying_own_flag = false
@@ -1418,7 +1516,7 @@ func _update_flags() -> void:
 			continue
 		for seat in seats:
 			var v := seat.vehicle
-			if v == null or v.team == team or v.kind != "jeep" or v.is_destroyed() or seat.state != State.DRIVING or seat.drop_cooldown > 0.0 \
+			if v == null or same_team(v.team, team) or v.kind != "jeep" or v.is_destroyed() or seat.state != State.DRIVING or seat.drop_cooldown > 0.0 \
 					or v.carrying_own_flag or in_ceasefire():
 				continue
 			if Vector2(v.x, v.z).distance_to(flag["pos"]) < FLAG_PICKUP_DIST + v.radius:
@@ -1427,6 +1525,7 @@ func _update_flags() -> void:
 				v.carrying_flag = true
 				_sfx_all("DING", v.sound_at())  # `sub_419980`: on the vehicle that takes it
 				_update_music()
+				break
 	# As in the original (web `updateCaptureTheFlag`): a jeep picks up any exposed flag, the enemy's first. Your own
 	# flag rides along with no win and no flag music; drop it somewhere harder to reach (a turret-ringed island), or
 	# take it down the lift / lose the jeep and it is hidden again in one of your flag houses.
@@ -1436,7 +1535,7 @@ func _update_flags() -> void:
 			continue
 		for seat in seats:
 			var v := seat.vehicle
-			if v == null or v.team != team or v.kind != "jeep" or v.is_destroyed() or seat.state != State.DRIVING \
+			if v == null or not same_team(v.team, team) or v.kind != "jeep" or v.is_destroyed() or seat.state != State.DRIVING \
 					or seat.drop_cooldown > 0.0 or v.carrying_flag or v.carrying_own_flag:
 				continue
 			if Vector2(v.x, v.z).distance_to(own["pos"]) < FLAG_PICKUP_DIST + v.radius:
@@ -1768,7 +1867,7 @@ func _update_gates() -> void:
 		var gate_team: int = g[1]
 		var open := false
 		for v in ground:
-			if v.team == gate_team and Vector2(v.x, v.z).distance_to(c) < 3.6 + v.radius + 0.25:
+			if same_team(v.team, gate_team) and Vector2(v.x, v.z).distance_to(c) < 3.6 + v.radius + 0.25:
 				open = true
 		if open:
 			_gates_open[cell] = true
@@ -1789,7 +1888,7 @@ func _air_threat_px2(seat: Seat) -> float:
 		return best
 	for other in seats:
 		var heli := other.vehicle
-		if other.team == seat.team or heli == null or not is_instance_valid(heli) or heli.kind != "helicopter" or heli.is_destroyed():
+		if same_team(other.team, seat.team) or heli == null or not is_instance_valid(heli) or heli.kind != "helicopter" or heli.is_destroyed():
 			continue
 		var gap := Vector2(heli.x - v.x, v.z - heli.z) * MapWorld.PX_PER_WORLD
 		best = minf(best, floorf(gap.x) * floorf(gap.x) + floorf(gap.y) * floorf(gap.y))
@@ -1802,6 +1901,11 @@ func _air_threat_px2(seat: Seat) -> float:
 ## is the hatch.
 func _update_hatch(seat: Seat) -> void:
 	var v := seat.vehicle
+	if team_match():
+		for other in seats:
+			if same_team(other.team, seat.team) and other.vehicle and other.vehicle.on_lift():
+				v = other.vehicle
+				break
 	if v == null or not is_instance_valid(v) or not v.on_lift():
 		terrain.set_pad_lift(seat.pad, 0.0, -1.0)
 	else:
@@ -1816,7 +1920,10 @@ func _update_views() -> void:
 		if seat.has_pad:
 			# Lit while a fire button would take the vehicle down, so never on the lift: the original draws its deck
 			# and hatch halves in the one dark shade (cels 829 / 830 and 822–825).
-			terrain.set_pad_lit(seat.pad, _can_go_down(seat) or (seat.vehicle != null and seat.vehicle.is_landing() and seat.state == State.DRIVING))
+			var lit := _can_go_down(seat) or (seat.vehicle != null and seat.vehicle.is_landing() and seat.state == State.DRIVING)
+			if team_match():
+				lit = lit or seats.any(func(other: Seat) -> bool: return same_team(other.team, seat.team) and _can_go_down(other))
+			terrain.set_pad_lit(seat.pad, lit)
 			_update_hatch(seat)
 	for seat in seats:
 		var view := seat.view
@@ -1824,7 +1931,11 @@ func _update_views() -> void:
 			continue
 		view.camera.air_threat_px2 = _air_threat_px2(seat)
 		if seat.state == State.POOL or seat.state == State.LAUNCHING:
-			view.show_pool(seat.lives, seat.sel, seat.pool_msg)
+			var display_lives := seat.lives
+			if team_match() and seat.state == State.LAUNCHING and seat.fleet_reserved:
+				display_lives = seat.lives.duplicate()
+				display_lives[seat.launch_kind] += 1
+			view.show_pool(display_lives, seat.sel, seat.pool_msg)
 		elif seat.vehicle:
 			view.hide_pool()
 			view.camera.target = seat.vehicle
@@ -1834,12 +1945,12 @@ func _update_views() -> void:
 		# The other player's bunker and vehicle only show in two-player games.
 		var m: Array = []
 		for other in seats:
-			if other.has_pad and (other == seat or seats.size() > 1):
+			if other.has_pad and (other == seat or seats.size() > 1) and (not team_match() or other.team == flag_team(other.team)):
 				m.append({"pos": other.pad, "type": "bunker", "team": other.team})
 		for team in flags.size():
 			var flag := flags[team]
 			if flag["state"] == "ground":
-				m.append({"pos": flag["pos"], "type": "flag", "team": team, "own": team == seat.team})
+				m.append({"pos": flag["pos"], "type": "flag", "team": team, "own": same_team(team, seat.team)})
 		for other in seats:
 			if other.vehicle and not other.vehicle.is_destroyed() and (other == seat or seats.size() > 1):
 				m.append({"pos": Vector2(other.vehicle.x, other.vehicle.z), "type": "heli" if other.vehicle.kind == "helicopter" else "vehicle", "team": other.team})
@@ -1850,7 +1961,7 @@ func _update_views() -> void:
 		view.minimap.markers = m
 		var them := Vector2.INF
 		for other in seats:
-			if other != seat and other.vehicle and not other.vehicle.is_destroyed():
+			if other != seat and not same_team(other.team, seat.team) and other.vehicle and not other.vehicle.is_destroyed():
 				var other_at := Vector2(other.vehicle.x, other.vehicle.z)
 				if _fog == null or not _fog.private_online or _fog.is_explored(other_at):
 					var nearer := seats.size() <= 2 or them == Vector2.INF or seat.vehicle == null \
@@ -1865,7 +1976,7 @@ func _update_views() -> void:
 	_hold_loops(result < 0)
 	if _fog:
 		for seat in seats:
-			if seat.local and seat.vehicle and not seat.vehicle.is_destroyed():
+			if (seat.local or (team_match() and same_team(seat.team, 0 if mode == Mode.HOST else local_slot))) and seat.vehicle and not seat.vehicle.is_destroyed():
 				_fog.reveal(Vector2(seat.vehicle.x, seat.vehicle.z), FogOfWar.HELI_SIGHT_RADIUS if seat.vehicle.kind == "helicopter" else FogOfWar.SIGHT_RADIUS)
 
 
@@ -1995,7 +2106,7 @@ func _music_start(key: String) -> float:
 			var hot := flags.any(func(f: Dictionary) -> bool: return int(f["carrier"]) >= 0)
 			for seat in seats:
 				for other in seats:
-					if seat.local and other.team != seat.team and seat.vehicle and other.vehicle and not other.vehicle.is_destroyed():
+					if seat.local and not same_team(other.team, seat.team) and seat.vehicle and other.vehicle and not other.vehicle.is_destroyed():
 						hot = hot or Vector2(seat.vehicle.x, seat.vehicle.z).distance_to(Vector2(other.vehicle.x, other.vehicle.z)) < MUSIC_NEAR
 			return OriginalImport.seconds_in("tank", 10 if hot else (8 if randf() < 0.5 else 9))
 		"heli":
@@ -2043,7 +2154,12 @@ func _death_presentation(seat: Seat, before: float, now: float) -> void:
 	var seq_start := DEATH_SEQ_START_HELI if seat.dead_kind == "helicopter" else DEATH_SEQ_START
 	if before < seq_start and now >= seq_start and seat.view:
 		var total: int = seat.start_lives.get(seat.dead_kind, 0)
-		seat.view.death.show_death(seat.dead_kind, total, total - int(seat.lives.get(seat.dead_kind, 0)))
+		var deployed := 0
+		if team_match():
+			for other in seats:
+				if same_team(other.team, seat.team) and other.fleet_reserved and other.launch_kind == seat.dead_kind:
+					deployed += 1
+		seat.view.death.show_death(seat.dead_kind, total, total - int(seat.lives.get(seat.dead_kind, 0)) - deployed)
 		if seat.has_pad:
 			seat.view.camera.look_home(seat.pad)
 	if before < seq_start + DEATH_LAUGH and now >= seq_start + DEATH_LAUGH:
@@ -2089,7 +2205,7 @@ func _enemy_flag(seat: Seat, exposed := false) -> Dictionary:
 	var best := {}
 	for team in flags.size():
 		var flag := flags[team]
-		if team == seat.team or flag["state"] == "none":
+		if same_team(team, seat.team) or flag["state"] == "none":
 			continue
 		if exposed and (flag["state"] != "ground" or (_fog and _fog.private_online and not _fog.is_explored(flag["pos"]))):
 			continue
@@ -2166,6 +2282,7 @@ func _counts_for_achievements(team: int) -> bool:
 func _win(team: int) -> void:
 	if result >= 0:
 		return
+	team = flag_team(team)
 	result = team
 	if _win_reason == "":
 		_win_reason = "flag"
@@ -2174,7 +2291,7 @@ func _win(team: int) -> void:
 	for seat in seats:
 		if seat.view:
 			seat.view.hide_pool()
-			won_locally = won_locally or seat.team == team
+			won_locally = won_locally or same_team(seat.team, team)
 	var title := "VICTORY" if won_locally else "DEFEAT"
 	if mode == Mode.HOTSEAT:
 		title = "%s WINS" % seats[team].name.to_upper()
@@ -2182,11 +2299,15 @@ func _win(team: int) -> void:
 	var subtitle := ("%s brought the enemy flag home." % team_name) if _win_reason == "flag" else ("%s wins: the other side ran out of vehicles." % team_name)
 	if seats.size() > 2:
 		subtitle = ("%s brought an enemy flag home first." % team_name) if _win_reason == "flag" else ("%s wins: the last side standing." % team_name)
+	if team_match():
+		subtitle = ("%s brought the enemy flag to its shared base." % team_title(team)) if _win_reason == "flag" else ("%s wins: the other team cannot continue." % team_title(team))
 	if mode == Mode.SOLO:
 		subtitle = "You brought the enemy flag home." if won_locally else "You ran out of vehicles."
 	var rows: Array = []
 	for seat in seats:
 		var who := seat.name if mode == Mode.SOLO else ("%s (%s)" % [seat.name, TeamPalette.team_name(seat.team)])
+		if team_match():
+			who += " · " + team_title(seat.team)
 		rows.append({"name": who, "color": TeamPalette.ui(seat.team), "lost": seat.lost, "structures": seat.structures})
 	var minutes := _match_time / 60.0
 	# Best times (`playerProgress.ts`): only a flag win by someone at this screen in solo, computer or hotseat play.
@@ -2196,9 +2317,9 @@ func _win(team: int) -> void:
 		new_best = Progress.record_win(str(map_entry["id"]), minutes * 60.0)
 	if new_best:
 		subtitle += "\nNew best time: %s" % Progress.format_time(minutes * 60.0)
-	if _counts_for_achievements(team):
+	if _counts_for_achievements(team) or (team_match() and not autoplay and medals_count(str(map_entry.get("id", "")))):
 		for seat in seats:
-			if seat.local and seat.team == team:
+			if seat.local and same_team(seat.team, team):
 				Achievements.record_win({
 					"mode": {Mode.SOLO: "solo", Mode.HOTSEAT: "hotseat", Mode.VS_CPU: "vs_cpu"}.get(mode, "online"),
 					"reason": _win_reason, "seconds": minutes * 60.0, "lives": seat.lives,
@@ -2292,7 +2413,7 @@ func _snapshot() -> Dictionary:
 		var vstate: Variant = null  # no vehicle → null (an if, not a ternary: Dictionary and null don't mix)
 		if seat.vehicle:
 			vstate = seat.vehicle.get_state()
-		s.append({"st": seat.state, "l": seat.lives, "sel": seat.sel, "msg": seat.pool_msg, "lk": seat.launch_kind, "nm": seat.name, "lo": seat.lost, "sd": seat.structures, "de": seat.dead_elapsed, "dk": seat.dead_kind, "sl": seat.start_lives, "v": vstate, "ack": seat.input_ack})
+		s.append({"st": seat.state, "l": seat.lives.duplicate(), "fr": seat.fleet_reserved, "sel": seat.sel, "msg": seat.pool_msg, "lk": seat.launch_kind, "nm": seat.name, "lo": seat.lost, "sd": seat.structures, "de": seat.dead_elapsed, "dk": seat.dead_kind, "sl": seat.start_lives, "v": vstate, "ack": seat.input_ack})
 	var f: Array = []
 	for flag in flags:
 		f.append({"s": flag["state"], "p": flag["pos"], "c": flag["carrier"]})
@@ -2336,10 +2457,14 @@ func _client_frame(dt: float) -> void:
 	if fresh:
 		_tick_lead = maxf(host_tick - _frame, _tick_lead - 0.01)
 	var ahead := clampf(_frame + _tick_lead - host_tick, 0.0, AHEAD_TICKS) if host_tick >= 0 else 0.0
+	if team_match():
+		for i in seats.size():
+			seats[i].fleet_reserved = snap["seats"][i].get("fr", false)
+			seats[i].launch_kind = snap["seats"][i].get("lk", "")
 	for i in seats.size():
 		var other := seats[i]
 		var data: Dictionary = snap["seats"][i]
-		other.lives = data["l"]
+		other.lives = seats[flag_team(i)].lives if team_match() and flag_team(i) != i else data["l"]
 		other.start_lives = data.get("sl", other.start_lives)
 		if data["st"] == State.DEAD:
 			other.dead_kind = data.get("dk", "")
@@ -2363,6 +2488,9 @@ func _client_frame(dt: float) -> void:
 			if other.state == State.LAUNCHING:
 				other.view.show_pool(other.lives, other.sel, other.pool_msg)
 				other.view.pool.play_launch(data["lk"])
+			elif other.state == State.POOL and prev_state == State.LAUNCHING:
+				other.view.pool.set_active(false)
+				other.view.show_pool(other.lives, other.sel, other.pool_msg)
 			elif other.state == State.POOL and (prev_state == State.DRIVING or prev_state == State.LOWERING) and other.vehicle and not other.vehicle.is_destroyed():
 				other.view.show_pool(other.lives, other.sel, other.pool_msg)
 		if other.vehicle and (vs == null or int(vs["id"]) != other.vehicle.deploy_id):

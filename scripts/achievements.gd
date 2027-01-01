@@ -212,6 +212,8 @@ static func _toast(id: String) -> void:
 		if FileAccess.file_exists(path):
 			var snd := AudioStreamPlayer.new()
 			snd.stream = Audio._read_wav(FileAccess.get_file_as_bytes(path))
+			Audio.apply_volumes()
+			snd.bus = Audio.SFX_BUS
 			layer.add_child(snd)
 			snd.play()
 

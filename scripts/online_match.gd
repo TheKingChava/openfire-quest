@@ -14,7 +14,30 @@ class_name OnlineMatch
 extends RefCounted
 
 const GAME := "openfire"
-const QUEST_PROTOCOL := 3
+const QUEST_PROTOCOL := 4
+
+
+static func valid_teams(teams: Array) -> bool:
+	return teams.size() == 4 and teams.all(func(t: Variant) -> bool: return t is int and t in [0, 1]) \
+		and teams.count(0) == 2 and teams.count(1) == 2
+
+
+## Keep colour ownership with each team's first player, without duplicating its physical base.
+static func shared_map(source: RfmMap, teams: Array) -> RfmMap:
+	if not valid_teams(teams):
+		push_error("A shared-base match requires two players on each team.")
+		return null
+	var map := RfmMap.parse(source.to_bytes())
+	var world := MapWorld.new()
+	world.load_rfm(source)
+	map.owners.resize(map.tiles.size())
+	map.owners.fill(RfmMap.NO_OWNER)
+	for row in MapWorld.ROWS:
+		for col in MapWorld.COLS:
+			var owner := world.cell_owner(col, row)
+			if owner in [0, 1]:
+				map.owners[row * MapWorld.COLS + col] = teams.find(owner)
+	return map
 
 
 ## This computer's authentication data.
@@ -56,6 +79,8 @@ static func quest_payload(entry: Dictionary, bytes: PackedByteArray) -> Dictiona
 static func payload(entry: Dictionary, map_bytes: PackedByteArray) -> Dictionary:
 	var out := {"id": str(entry.get("id", "")), "name": str(entry.get("name", "")),
 		"playerMode": str(entry.get("playerMode", "2player")), "level": int(entry.get("level", 0))}
+	out["players"] = int(entry.get("players", 2))
+	out["team_mode"] = bool(entry.get("team_mode", false))
 	if not map_bytes.is_empty():
 		out["map"] = map_bytes
 		out["sha256"] = sha256(map_bytes)
@@ -68,6 +93,8 @@ static func payload(entry: Dictionary, map_bytes: PackedByteArray) -> Dictionary
 static func entry_from(p: Dictionary) -> Dictionary:
 	var entry := {"id": str(p.get("id", "")), "name": str(p.get("name", "")), "playerMode": str(p.get("playerMode", "2player")),
 		"level": int(p.get("level", 0)), "path": ""}
+	entry["players"] = int(p.get("players", 2))
+	entry["team_mode"] = bool(p.get("team_mode", false))
 	if not p.has("map"):
 		return entry
 	var bytes: PackedByteArray = p["map"]
