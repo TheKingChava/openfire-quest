@@ -30,6 +30,7 @@ var defeat := false
 var medals: Array = []
 ## False greys HALL OF FAME out (nothing to open it yet).
 var hall_of_fame_offered := true
+var online_match := false
 var bar: PlateBar
 var _banner: TeamBanner
 var _title_label: Label
@@ -84,10 +85,12 @@ func setup(title: String, subtitle: String, title_color: Color, rows: Array, min
 	bar = PlateBar.new()
 	root.add_child(bar)
 	if can_continue:
-		bar.add("CONTINUE", func() -> void: continued.emit(), "Continue · the next map you haven't won").primary = true
+		bar.add("RETURN TO LOBBY" if online_match else "CONTINUE", func() -> void: continued.emit(),
+			"Return to lobby · keep your players, colours and teams" if online_match else "Continue · the next map you haven't won").primary = true
 	var hof := bar.add("HALL OF FAME", func() -> void: hall_of_fame.emit(), "Hall of Fame · best times and medals")
 	hof.set_disabled_state(not hall_of_fame_offered)
-	var menu := bar.add("MENU", func() -> void: closed.emit(), "Menu · back to the title menu")
+	var menu := bar.add("LEAVE LOBBY" if online_match else "MENU", func() -> void: closed.emit(),
+		"Leave lobby · disconnect from the other players" if online_match else "Menu · back to the title menu")
 	menu.hotkey = -1  # M toggles the music, as everywhere in a match
 	bar.focus_plate(0 if can_continue else bar.plates.size() - 1)
 	_hold_hotkeys()

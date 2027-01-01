@@ -60,8 +60,8 @@ func _maps() -> void:
 		var shared := MapGenerator.make(seed_value, 2, {"players": 4, "teams": true})
 		var world := MapWorld.new()
 		world.load_rfm(shared.map)
-		_check(world.bunkers.size() == 2 and world.bunkers.all(func(b: Array) -> bool: return b.size() == 1),
-			"2v2 seed %d generates exactly two shared home bases" % seed_value)
+		_check(world.bunkers.size() == 2 and world.bunkers.all(func(b: Array) -> bool: return b.size() == 2),
+			"2v2 seed %d generates two adjacent lifts in each shared home base" % seed_value)
 	var options := MapGenerator.options_from(MapGenerator.option_words({"players": 4, "teams": true}))
 	_check(options.get("players") == 4 and options.get("teams") == true, "2v2 survives map-option serialization")
 	for players in [3, 4]:
@@ -268,9 +268,11 @@ func _match(count: int, teams: bool = false, adjacent: bool = false) -> void:
 			"host and all joining players agree on chosen teams")
 		var mate := 1 if adjacent else 2
 		var enemy := 2 if adjacent else 1
-		_check(game.seats[0].pad == game.seats[mate].pad and game.seats[enemy].pad == game.seats[3].pad
-			and game.seats[0].pad != game.seats[enemy].pad and game.seats.all(func(s: Game.Seat) -> bool: return s.has_pad),
-			"each pair shares a valid deployment base")
+		_check(game.seats[0].pad != game.seats[mate].pad and game.seats[enemy].pad != game.seats[3].pad
+			and is_equal_approx(game.seats[0].pad.distance_to(game.seats[mate].pad), MapWorld.TILE * 4)
+			and is_equal_approx(game.seats[enemy].pad.distance_to(game.seats[3].pad), MapWorld.TILE * 4)
+			and game.seats.all(func(s: Game.Seat) -> bool: return s.has_pad),
+			"each pair has distinct adjacent deployment lifts in its shared base")
 		_check(game.flags.filter(func(f: Dictionary) -> bool: return f["state"] != "none").size() == 2
 			and game.seats.map(func(s: Game.Seat) -> int: return s.team) == [0, 1, 2, 3]
 			and TeamPalette.chosen() == chosen.map(func(t: int) -> int: return mine if t == 0 else free[0]),
@@ -342,10 +344,10 @@ func _team_fog_and_lift(game: Game) -> void:
 	_check(ally.lives == other.lives and ally.lives["jeep"] == stock["jeep"] - 1,
 		"teammate deployment deducts one vehicle from the shared fleet")
 	game._begin_launch(other, "jeep")
-	_check(other.state == Game.State.POOL and not other.pool_msg.is_empty(),
-		"shared lift prevents simultaneous overlapping deployment")
-	_check(other.lives["jeep"] == stock["jeep"] - 1,
-		"rejected simultaneous deployment does not consume or duplicate stock")
+	_check(other.state == Game.State.LAUNCHING,
+		"adjacent lifts allow both teammates to launch concurrently")
+	_check(other.lives["jeep"] == stock["jeep"] - 2,
+		"concurrent launches each reserve one vehicle from the same shared stock")
 	var at := Vector2.INF
 	for row in range(10, 118):
 		for col in range(10, 118):
@@ -386,13 +388,12 @@ func _team_fog_and_lift(game: Game) -> void:
 			"peer %d receives the authoritative shared team stock" % i)
 	_check(range(4).all(func(i: int) -> bool: return _mains[i]._game._fog.is_explored(at) == game.same_team(i, 0)),
 		"a teammate's authoritative movement reveals shared fog only to their team")
-	game._begin_launch(other, "jeep")
-	_check(other.state == Game.State.LAUNCHING, "the second teammate can deploy once the shared lift clears")
+	_check(other.state == Game.State.LAUNCHING, "the other teammate retains its own concurrent lift reservation")
 	other.lives[other.launch_kind] += 1
 	other.fleet_reserved = false
 	game._enter_pool(other, "")
 	game._enter_pool(ally, "")
-	_check(other.lives == stock and ally.lives == stock, "surviving return restores the shared fleet exactly once")
+	_check(other.lives == stock and ally.lives == stock, "surviving return restores the shared fleet exactly once: %s / %s" % [other.lives, stock])
 	await process_frame
 	game._update_views()
 	_check(game._fog.is_explored(at), "shared exploration remains after the teammate leaves the area")

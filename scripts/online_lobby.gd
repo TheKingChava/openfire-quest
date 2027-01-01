@@ -1,17 +1,15 @@
-## The lobby of a three or four player online match (`Main`'s child, named the same on every computer: its RPCs go by
-## the path). Every joining player picks a colour; one somebody else has is greyed out, and the host settles two
-## picking the same (the first one in has it). The match starts by itself once every seat is taken and coloured.
-## Two-player matches don't come through here.
+## Online roster and round setup (`Main`'s child, named identically for RPC routing).
+## Initial larger matches start when filled; subsequent rounds require readiness and the host's Start.
 class_name OnlineLobby
 extends Node
 
 ## The main menu (`Main`), which draws the screens and starts the match.
 var main
-## Host: how many sides the map being hosted has; 0 when this isn't a three or four player game.
+## Host: number of players; zero outside an online lobby.
 var sides := 0
 ## Host: peer id -> {"slot", "name", "color" (a `TeamPalette.PRESETS` index, -1 for not picked yet)}.
 var guests := {}
-## For `Main._start`: the match's "slot", "names", "colors", "fog" and the host's "peer_slots". Empty for two players.
+## For `Main._start`: local slot, names, colours, settings, round and the host's peer slots.
 var match_info := {}
 var _ready_peers := {}
 var _list: VBoxContainer  # host: who is in
@@ -19,6 +17,16 @@ var _named := false  # guest: the host has this player's name
 var team_mode := false
 var host_team := -1
 var team_colours := [-1, -1]
+var between_rounds := false
+var round_id := 0
+var revision := 0
+var returned := {}
+var player_ready := {}
+var next_entry := {}
+var roster: Array = []
+var local_slot := 0
+var setup := {}
+var host_colour := -1
 
 
 ## How many sides `entry`'s map is for (the shipped maps are all for two).
@@ -37,6 +45,16 @@ func reset() -> void:
 	team_mode = false
 	host_team = -1
 	team_colours = [-1, -1]
+	between_rounds = false
+	round_id = 0
+	revision = 0
+	returned.clear()
+	player_ready.clear()
+	next_entry = {}
+	roster = []
+	local_slot = 0
+	setup = {}
+	host_colour = -1
 
 
 ## Host: the lobby screen opens for `entry`; `parent` takes the list of players.
@@ -61,11 +79,17 @@ func join(id: int) -> void:
 	while guests.values().any(func(g: Dictionary) -> bool: return g["slot"] == slot):
 		slot += 1
 	guests[id] = {"slot": slot, "name": "Player %d" % (slot + 1), "color": -1, "team": -1}
+	if between_rounds:
+		returned[id] = true
+		if main._game != null:
+			main._game.online_waiting.append(id)
+		invalidate()
 	_send()
 
 
 ## Host: somebody left, in the lobby or in the match.
 func leave(id: int) -> void:
+	var existed := guests.has(id)
 	if main._game:
 		var slot: int = main._game.peer_slots.get(id, -1)
 		main._game.peer_slots.erase(id)
@@ -73,8 +97,15 @@ func leave(id: int) -> void:
 		if slot > 0:
 			main._game.drop_player(slot)
 			_check_ready()
-	elif guests.erase(id):
-		_send()
+	else:
+		guests.erase(id)
+	if existed:
+		returned.erase(id)
+		player_ready.erase(id)
+		_ready_peers.erase(id)
+		invalidate()
+		if between_rounds or main._game == null:
+			_send()
 
 
 ## Whether `index` can be `id`'s colour: a real one that neither the host nor another guest has.
@@ -82,7 +113,7 @@ func free_colour(id: int, index: int) -> bool:
 	if team_mode:
 		var team: int = host_team if id == 1 else int(guests.get(id, {}).get("team", -1))
 		return team in [0, 1] and index >= 0 and index < TeamPalette.PRESETS.size() and index != team_colours[1 - team]
-	if index < 0 or index >= TeamPalette.PRESETS.size() or index == TeamPalette.saved()[0]:
+	if index < 0 or index >= TeamPalette.PRESETS.size() or index == (host_colour if host_colour >= 0 else TeamPalette.saved()[0]):
 		return false
 	return not guests.keys().any(func(other: int) -> bool: return other != id and guests[other]["color"] == index)
 
@@ -90,11 +121,13 @@ func free_colour(id: int, index: int) -> bool:
 ## Host: a guest's name and pick (-1: just the name). A colour that's gone leaves the guest's as it was; the list
 ## sent back shows it greyed out.
 func pick(id: int, index: int, player_name: String) -> void:
+	if between_rounds:
+		invalidate()
 	if team_mode and id == 1:
 		if free_colour(id, index):
 			team_colours[host_team] = index
 		_send()
-		if can_begin():
+		if not between_rounds and can_begin():
 			_begin()
 		return
 	if not guests.has(id):
@@ -108,14 +141,17 @@ func pick(id: int, index: int, player_name: String) -> void:
 		else:
 			guests[id]["color"] = index
 	_send()
-	if can_begin():
+	if not between_rounds and can_begin():
 		_begin()
 
 
 func can_begin() -> bool:
 	if guests.size() != sides - 1 or not guests.values().all(func(g: Dictionary) -> bool: return g["color"] >= 0):
 		return false
-	return not team_mode or OnlineMatch.valid_teams(_players().map(func(p: Dictionary) -> int: return int(p.get("team", -1))))
+	if team_mode and not OnlineMatch.valid_teams(_players().map(func(p: Dictionary) -> int: return int(p.get("team", -1)))):
+		return false
+	return not between_rounds or (not next_entry.is_empty() and returned.size() == sides and player_ready.size() == sides
+		and player_ready.values().all(func(on: bool) -> bool: return on))
 
 
 func free_team(slot: int, choice: int) -> bool:
@@ -124,10 +160,12 @@ func free_team(slot: int, choice: int) -> bool:
 
 
 func pick_team(id: int, choice: int) -> void:
-	if not team_mode or main._game or (id != 1 and not guests.has(id)):
+	if not team_mode or (main._game != null and not between_rounds) or (id != 1 and not guests.has(id)):
 		return
 	var slot: int = 0 if id == 1 else guests[id]["slot"]
 	if free_team(slot, choice):
+		if between_rounds:
+			invalidate()
 		if id == 1:
 			host_team = choice
 			if team_colours[choice] < 0:
@@ -136,7 +174,7 @@ func pick_team(id: int, choice: int) -> void:
 		else:
 			guests[id]["team"] = choice
 	_send()
-	if can_begin():
+	if not between_rounds and can_begin():
 		_begin()
 
 
@@ -148,25 +186,40 @@ func net_team(choice: int) -> void:
 
 @rpc("any_peer", "call_remote", "reliable")
 func net_pick(index: int, player_name: String) -> void:
-	if multiplayer.is_server() and sides > 2 and not main._game:
+	if multiplayer.is_server() and sides >= 2 and (main._game == null or between_rounds):
 		pick(multiplayer.get_remote_sender_id(), index, player_name)
 
 
 ## Guest: who is in and which colours they have; `slot` is this player's seat.
 @rpc("authority", "call_remote", "reliable")
-func net_lobby(count: int, players: Array, slot: int, teams: bool = false) -> void:
-	if main._game:
+func net_lobby(count: int, players: Array, slot: int, teams: bool = false, waiting: bool = false,
+		version: int = 0, settings: Dictionary = {}, readies: Dictionary = {}, epoch: int = 0) -> void:
+	if epoch < round_id or (waiting and version < revision):
 		return
 	if main._beacon:
 		main._beacon.queue_free()
 		main._beacon = null
 	sides = count
 	team_mode = teams and count == 4
+	roster = players
+	local_slot = slot
+	revision = version
+	setup = settings
+	player_ready = readies
+	round_id = epoch
+	if waiting:
+		between_rounds = true
 	if not _named:
 		_named = true
 		var wanted := int(main._args["color"]) if main._args.has("color") else -1
 		net_pick.rpc_id(1, wanted, Progress.player_name(0))
-	_show_guest(players, slot)
+	if main._game:
+		return
+	if waiting:
+		if not is_instance_valid(main._screen) or not main._screen.has_meta("online_hof"):
+			main._show_persistent_lobby()
+	else:
+		_show_guest(players, slot)
 
 
 func _players() -> Array:
@@ -174,7 +227,7 @@ func _players() -> Array:
 		for g: Dictionary in guests.values():
 			g["color"] = team_colours[g["team"]] if g["team"] in [0, 1] else -1
 	var out := [{"slot": 0, "name": Progress.player_name(0),
-		"color": (team_colours[host_team] if host_team >= 0 else -1) if team_mode else TeamPalette.saved()[0], "team": host_team}]
+		"color": (team_colours[host_team] if host_team >= 0 else -1) if team_mode else (host_colour if host_colour >= 0 else TeamPalette.saved()[0]), "team": host_team}]
 	out.append_array(guests.values())
 	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a["slot"] < b["slot"])
 	return out
@@ -190,8 +243,20 @@ func _waiting() -> String:
 
 func _send() -> void:
 	var players := _players()
+	for p: Dictionary in players:
+		var peer: int = 1 if p["slot"] == 0 else guests.find_key(p)
+		p["ready"] = bool(player_ready.get(peer, false))
+		p["returned"] = returned.has(peer)
+	roster = players
+	setup = {"map": str(next_entry.get("name", "Host chooses the next map")),
+		"fog": bool(Progress.setting("online_fog_of_war", true)), "ceasefire": int(Progress.setting("ceasefire_min", 0)),
+		"selected": not next_entry.is_empty(), "description": str(next_entry.get("kind", ""))}
 	for id: int in guests:
-		net_lobby.rpc_id(id, sides, players, guests[id]["slot"], team_mode)
+		net_lobby.rpc_id(id, sides, players, guests[id]["slot"], team_mode, between_rounds, revision, setup, player_ready, round_id)
+	if between_rounds:
+		if main._game == null and is_instance_valid(main._screen) and main._screen.has_meta("persistent_lobby"):
+			main._show_persistent_lobby()
+		return
 	if is_instance_valid(_list):
 		_show_players(_list, players)
 	main._set_status(_waiting(), Kit.AMBER)
@@ -206,7 +271,10 @@ func _show_players(parent: VBoxContainer, players: Array) -> void:
 		var colour: String = "choosing a colour…" if p["color"] < 0 else str(TeamPalette.PRESETS[p["color"]]["name"])
 		if team_mode:
 			colour += " · " + ("choose team" if p.get("team", -1) < 0 else ("Team A" if p["team"] == 0 else "Team B"))
-		parent.add_child(MenuParts.table_row([MenuParts.line(str(p["name"]), 17), MenuParts.line(colour, 17)], [1.4, 1.0], false, 4))
+		var cells := [MenuParts.line(str(p["name"]), 17), MenuParts.line(colour, 17)]
+		if between_rounds:
+			cells.append(MenuParts.line("Ready" if p.get("ready", false) else ("Not ready" if p.get("returned", false) else "Results"), 17))
+		parent.add_child(MenuParts.table_row(cells, [1.1, 1.1, 0.6] if between_rounds else [1.4, 1.0], false, 4))
 	if team_mode and multiplayer.is_server():
 		_team_choices(parent, players, 0, true)
 		_colour_choices(parent, players, 0, true)
@@ -307,6 +375,8 @@ func _begin() -> void:
 	var fog := bool(Progress.setting("online_fog_of_war", true))
 	match_info = {"slot": 0, "names": names, "colors": colors, "fog": fog, "peer_slots": peer_slots}
 	var entry: Dictionary = main._pending_map
+	if between_rounds:
+		entry = next_entry
 	if team_mode:
 		var teams := _players().map(func(p: Dictionary) -> int: return int(p["team"]))
 		var shared := OnlineMatch.shared_map(entry["rfm"], teams)
@@ -317,11 +387,24 @@ func _begin() -> void:
 		entry["rfm"] = shared
 		match_info["teams"] = teams
 	var bytes: PackedByteArray = main._map_bytes(entry)
+	if RfmMap.parse(bytes) == null:
+		main._set_status("The selected map could not be loaded. Choose another map.", Kit.AMBER)
+		return
+	next_entry = {}
+	round_id += 1
+	between_rounds = false
+	returned.clear()
+	player_ready.clear()
+	_ready_peers.clear()
+	host_colour = colors[0]
 	var payload: Dictionary = OnlineMatch.quest_payload(entry, bytes) if main._quest_tabletop else OnlineMatch.payload(entry, bytes)
 	payload["fog_of_war"] = fog
+	payload["round"] = round_id
+	payload["ceasefire_min"] = int(Progress.setting("ceasefire_min", 0))
+	match_info["round"] = round_id
 	for id: int in guests:
 		main.rpc_id(id, "net_begin", payload, Progress.player_name(0), colors, FollowCamera.style_wanted(),
-			{"slot": guests[id]["slot"], "names": names, "fog": fog, "teams": match_info.get("teams", [])})
+			{"slot": guests[id]["slot"], "names": names, "fog": fog, "teams": match_info.get("teams", []), "round": round_id})
 	main._stop_radio()
 	multiplayer.multiplayer_peer.refuse_new_connections = true
 	main._pending_map = {}
@@ -329,7 +412,9 @@ func _begin() -> void:
 
 
 ## Host: a guest has the match up; it gets under way once they all have.
-func client_ready(id: int) -> void:
+func client_ready(id: int, epoch: int = 0) -> void:
+	if epoch != round_id:
+		return
 	_ready_peers[id] = true
 	_check_ready()
 
@@ -344,5 +429,85 @@ func _check_ready() -> void:
 			var s := game.world.cell_stage(col, row)
 			if s != MapWorld.Stage.INTACT:
 				for id: int in game.peer_slots:
-					game.rpc_id(id, "net_cell", col, row, s, false)
+					game.rpc_id(id, "net_cell", col, row, s, false, round_id)
 	game.net_ready = true
+
+
+func adopt_two(id: int, colors: Array) -> void:
+	sides = 2
+	host_colour = colors[0]
+	guests[id] = {"slot": 1, "name": "Player 2", "color": colors[1], "team": -1}
+	round_id = 1
+	match_info = {"slot": 0, "names": [Progress.player_name(0), "Player 2"], "colors": colors,
+		"fog": bool(Progress.setting("online_fog_of_war", true)), "peer_slots": {id: 1}, "round": round_id}
+
+
+func invalidate() -> void:
+	if between_rounds:
+		revision += 1
+		player_ready.clear()
+
+
+func choose_map(entry: Dictionary) -> void:
+	if not multiplayer.is_server() or not between_rounds or sides_of(entry) != sides \
+			or bool(entry.get("team_mode", false)) != team_mode:
+		main._set_status("Choose a map for this lobby's player count and match mode.", Kit.AMBER)
+		return
+	next_entry = entry.duplicate()
+	invalidate()
+	_send()
+
+
+func return_to_lobby() -> void:
+	if multiplayer.is_server():
+		accept_return(1, round_id)
+	else:
+		net_return.rpc_id(1, round_id)
+
+
+func accept_return(id: int, epoch: int) -> void:
+	var game: Game = main._game if main._game != null else main._retired_game
+	if epoch != round_id or game == null or game.result < 0 or (id != 1 and not guests.has(id)):
+		return
+	if not between_rounds:
+		game._to_client("net_round_end", [game.result, game._win_reason])
+		between_rounds = true
+		multiplayer.multiplayer_peer.refuse_new_connections = false
+		invalidate()
+	if id != 1:
+		game.online_waiting.append(id)
+	returned[id] = true
+	if id == 1:
+		main._retire_online_match()
+		main._show_persistent_lobby()
+	else:
+		net_enter_lobby.rpc_id(id, round_id)
+	_send()
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func net_return(epoch: int) -> void:
+	if multiplayer.is_server():
+		accept_return(multiplayer.get_remote_sender_id(), epoch)
+
+
+@rpc("authority", "call_remote", "reliable")
+func net_enter_lobby(epoch: int) -> void:
+	if epoch != round_id:
+		return
+	between_rounds = true
+	main._retire_online_match()
+	main._show_persistent_lobby()
+
+
+func set_ready(id: int, on: bool, version: int) -> void:
+	if not between_rounds or version != revision or not returned.has(id) or next_entry.is_empty():
+		return
+	player_ready[id] = on
+	_send()
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func net_ready(on: bool, version: int, epoch: int) -> void:
+	if multiplayer.is_server() and epoch == round_id:
+		set_ready(multiplayer.get_remote_sender_id(), on, version)

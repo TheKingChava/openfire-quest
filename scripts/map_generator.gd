@@ -176,6 +176,7 @@ var _ford_at := 0.0
 var _deck := PackedByteArray()  # water tiles under a bridge deck
 var _bridgeheads: Array[Vector2i] = []  # team 0's ends of the bridges
 var _solo := false  # a one-player map
+var _team_pads := false
 var _roads: AStarGrid2D  # where roads may run (`_survey`), with `_cost` its weights (INF: nowhere)
 var _cost := PackedFloat32Array()
 var _joined := PackedByteArray()  # road cells that lead to a main base (a bridge's own approaches don't, yet)
@@ -199,6 +200,7 @@ static func make(seed_value: int, players: int = 2, options: Dictionary = {}) ->
 	for attempt in 40:
 		var g := MapGenerator.new()
 		g._solo = players == 1
+		g._team_pads = not g._solo and int(options.get("players", 2)) == 4 and bool(options.get("teams", false))
 		g.want_size = clampi(int(options.get("size", -1)), -1, Size.LARGE)
 		g.want_shape = clampi(int(options.get("shape", -1)), -1, Shape.ATOLL)
 		g.defences = clampi(int(options.get("defences", Defences.NORMAL)), Defences.LIGHT, Defences.HEAVY)
@@ -835,7 +837,7 @@ func _place_bases() -> bool:
 		var main: MapBase = null
 		for attempt in 40:
 			# On a one-player map the player's base has no flag house, and the enemy's has one for a bunker.
-			var b := MapBase.draw(_rng, MapBase.Kind.HOME, size, turrets, not (_solo and ours), ours or not _solo, not _solo)
+			var b := MapBase.draw(_rng, MapBase.Kind.HOME, size, turrets, not (_solo and ours), ours or not _solo, not _solo, _team_pads)
 			b.half = half
 			b.team = half
 			b.at = _bunkers[half] - (b.bunker if b.bunker.x >= 0 else b.size / 2)
@@ -1746,7 +1748,8 @@ func _reachable_from(start: Vector2i) -> PackedInt32Array:
 			if n.x < 0 or n.y < 0 or n.x >= COLS or n.y >= ROWS or dist[n.y * COLS + n.x] >= 0:
 				continue
 			var i := n.y * COLS + n.x
-			if n == goal or _deck[i] or MapRules.is_bridge(_tiles[i]) or (_is_land(n.x, n.y) and TileDb.get_tile(_tiles[i]).get("item") in [null, "road", "gate"]):
+			var item = TileDb.get_tile(_tiles[i]).get("item")
+			if n == goal or _deck[i] or MapRules.is_bridge(_tiles[i]) or (_is_land(n.x, n.y) and (item in [null, "road", "gate"] or (_team_pads and item == "bunker"))):
 				dist[i] = dist[c.y * COLS + c.x] + 1
 				if n != goal:
 					queue.append(n)

@@ -220,6 +220,10 @@ var _last_exhaust_speed := 0.0
 var _damage_level := 0
 var _rotor: Node3D
 var _tail_rotor: Node3D
+var _rotor_radius := 0.0
+var _rotor_low := 0.0
+var _rotor_high := 0.0
+var _rotor_offset := Vector2.ZERO
 ## The rotor blur's material and the jeep's wheel set, looked up once at setup (`_sync_visual` runs every tick).
 var _blur_mat: StandardMaterial3D
 var _shown_floats := 0.0
@@ -284,6 +288,8 @@ func _build_model() -> void:
 	_turret = _model.get_node_or_null("Turret")
 	_rotor = _model.get_node_or_null("Rotor")
 	_tail_rotor = _model.get_node_or_null("TailRotor")
+	if kind == "helicopter":
+		_measure_rotor()
 	var blur := _rotor.get_node_or_null("Blur") as MeshInstance3D if _rotor else null
 	if blur:
 		_blur_mat = (blur.mesh as CylinderMesh).material as StandardMaterial3D
@@ -327,6 +333,317 @@ func is_destroyed() -> bool:
 
 func is_airborne() -> bool:
 	return kind == "helicopter" and altitude > 1.0
+
+
+## Measure the selected model, not the unrelated vehicle hitbox. The Original spinning mesh is centered on its
+## rotor node; Open Fire's blade meshes sit on the raised, forward-offset hub.
+func _measure_rotor() -> void:
+	var scale_factor := _model.scale.x
+	_rotor_offset = Vector2(_rotor.position.x, -_rotor.position.z) * scale_factor
+	_rotor_low = INF
+	_rotor_high = -INF
+	_rotor_radius = 0.0
+	var meshes: Array[MeshInstance3D] = []
+	if _original:
+		var spin := _rotor.get_node("Spin") as MeshInstance3D
+		meshes.append(spin)
+	else:
+		meshes.append(_rotor.get_node("Blade0") as MeshInstance3D)
+		meshes.append(_rotor.get_node("Blade1") as MeshInstance3D)
+	for part in meshes:
+		var mesh := OriginalArt.rotor(2) if _original else part.mesh
+		for surface in mesh.get_surface_count():
+			var vertices: PackedVector3Array = mesh.surface_get_arrays(surface)[Mesh.ARRAY_VERTEX]
+			for vertex in vertices:
+				var p: Vector3 = part.transform * vertex
+				_rotor_radius = maxf(_rotor_radius, Vector2(p.x, p.z).length() * scale_factor)
+				_rotor_low = minf(_rotor_low, (_rotor.position.y + p.y) * scale_factor)
+				_rotor_high = maxf(_rotor_high, (_rotor.position.y + p.y) * scale_factor)
+
+
+## Capture both endpoints around the authoritative tick so relative motion, including vertical motion, is swept.
+func rotor_collision_state() -> Dictionary:
+	if kind != "helicopter" or is_destroyed() or drowned or on_lift() or is_landing() \
+			or altitude < HELI_CRUISE_ALTITUDE or rotor_unfold < 1.0 or _rotor_speed <= 0.0:
+		return {}
+	var tilt := _helicopter_visual_tilt() if _original == null else Vector2.ZERO
+	var basis := Basis.from_euler(Vector3(tilt.x, -heading, tilt.y))
+	var mid := (_rotor_low + _rotor_high) * 0.5
+	var half_thickness := (_rotor_high - _rotor_low) * 0.5
+	var center := basis * Vector3(_rotor_offset.x, mid, -_rotor_offset.y)
+	# A tilted swept disc's bounding cylinder: keep the actual blade radius and vertical thickness, not the hull.
+	var vertical_reach := _rotor_radius * Vector2(basis.x.y, basis.z.y).length() + half_thickness * absf(basis.y.y)
+	var horizontal_reach := _rotor_radius + half_thickness * Vector2(basis.y.x, basis.y.z).length()
+	return {"center": Vector2(x + center.x, z - center.z),
+		"low": altitude + center.y - vertical_reach, "high": altitude + center.y + vertical_reach,
+		"radius": horizontal_reach, "pos": MapWorld.to_3d(x, z, altitude) + center,
+		"normal": basis.y, "disc_radius": _rotor_radius, "half_thickness": half_thickness}
+
+
+## Restrict a time interval to where a linear value is nonnegative.
+static func _rotor_clip_interval(interval: Vector2, start: float, end: float) -> Vector2:
+	if start < 0.0 and end < 0.0:
+		return Vector2(1.0, 0.0)
+	if start < 0.0:
+		interval.x = maxf(interval.x, -start / (end - start))
+	elif end < 0.0:
+		interval.y = minf(interval.y, -start / (end - start))
+	return interval
+
+
+static func rotor_sweep_intersects(a0: Dictionary, a1: Dictionary, b0: Dictionary, b1: Dictionary) -> bool:
+	var interval := Vector2(0.0, 1.0)
+	# A changing orientation may reach farther vertically between endpoints. The narrow phase rejects this broad bound.
+	var a_half: float = maxf(a0["high"] - a0["low"], a1["high"] - a1["low"]) * 0.5
+	var b_half: float = maxf(b0["high"] - b0["low"], b1["high"] - b1["low"]) * 0.5
+	if (a0["normal"] as Vector3).distance_squared_to(a1["normal"]) >= 0.0000000001:
+		a_half = a0["disc_radius"] + a0["half_thickness"]
+	if (b0["normal"] as Vector3).distance_squared_to(b1["normal"]) >= 0.0000000001:
+		b_half = b0["disc_radius"] + b0["half_thickness"]
+	var a_y0: float = (a0["high"] + a0["low"]) * 0.5
+	var a_y1: float = (a1["high"] + a1["low"]) * 0.5
+	var b_y0: float = (b0["high"] + b0["low"]) * 0.5
+	var b_y1: float = (b1["high"] + b1["low"]) * 0.5
+	interval = _rotor_clip_interval(interval, a_y0 + a_half - b_y0 + b_half, a_y1 + a_half - b_y1 + b_half)
+	interval = _rotor_clip_interval(interval, b_y0 + b_half - a_y0 + a_half, b_y1 + b_half - a_y1 + a_half)
+	if interval.x > interval.y:
+		return false
+	var relative: Vector2 = a0["center"] - b0["center"]
+	var delta: Vector2 = (a1["center"] - b1["center"]) - relative
+	var t := interval.x
+	if delta.length_squared() > 0.0:
+		t = clampf(-relative.dot(delta) / delta.length_squared(), interval.x, interval.y)
+	var reach: float = maxf(a0["radius"], a1["radius"]) + maxf(b0["radius"], b1["radius"])
+	if (relative + delta * t).length_squared() > reach * reach:
+		return false
+	return _rotor_narrow_sweep(a0, a1, b0, b1)
+
+
+## Swept, fixed-orientation discs are convex cylinders translated along the relative movement. For changing bank,
+## subdivide the tick and hold the interpolated normals at each midpoint; this approximates rotation within a tick.
+static func _rotor_narrow_sweep(a0: Dictionary, a1: Dictionary, b0: Dictionary, b1: Dictionary) -> bool:
+	var an0: Vector3 = a0["normal"]
+	var an1: Vector3 = a1["normal"]
+	var bn0: Vector3 = b0["normal"]
+	var bn1: Vector3 = b1["normal"]
+	var steps := 1 if an0.distance_squared_to(an1) < 0.0000000001 and bn0.distance_squared_to(bn1) < 0.0000000001 else 8
+	for i in steps:
+		var t0 := float(i) / steps
+		var t1 := float(i + 1) / steps
+		var mid := (t0 + t1) * 0.5
+		var an := an0.lerp(an1, mid).normalized()
+		var bn := bn0.lerp(bn1, mid).normalized()
+		var ap0: Vector3 = a0["pos"].lerp(a1["pos"], t0)
+		var ap1: Vector3 = a0["pos"].lerp(a1["pos"], t1)
+		var bp0: Vector3 = b0["pos"].lerp(b1["pos"], t0)
+		var bp1: Vector3 = b0["pos"].lerp(b1["pos"], t1)
+		var radius_a: float = a0["disc_radius"]
+		var radius_b: float = b0["disc_radius"]
+		var thick_a: float = a0["half_thickness"]
+		var thick_b: float = b0["half_thickness"]
+		if steps > 1:
+			var start_an := an0.lerp(an1, t0).normalized()
+			var start_bn := bn0.lerp(bn1, t0).normalized()
+			if _rotor_pair_sweep(ap0, ap0, bp0, bp0, start_an, start_bn, radius_a, radius_b, thick_a, thick_b):
+				return true
+			if i == steps - 1 and _rotor_pair_sweep(ap1, ap1, bp1, bp1, an1, bn1, radius_a, radius_b, thick_a, thick_b):
+				return true
+		if _rotor_pair_sweep(ap0, ap1, bp0, bp1, an, bn, radius_a, radius_b, thick_a, thick_b):
+			return true
+	return false
+
+
+static func _rotor_pair_sweep(ap0: Vector3, ap1: Vector3, bp0: Vector3, bp1: Vector3,
+		an: Vector3, bn: Vector3, ra: float, rb: float, ha: float, hb: float) -> bool:
+	var relative := ap0 - bp0
+	var delta := (ap1 - bp1) - relative
+	if an.cross(bn).length_squared() < 0.000000000001:
+		return _parallel_rotor_sweep(relative, delta, an, ra + rb, ha + hb)
+	if ha < 0.00000001 and hb < 0.00000001:
+		return _thin_rotor_sweep(-relative, -delta, an, bn, ra, rb)
+	return _rotor_cylinders_sweep(relative, delta, an, bn, ra, rb, ha, hb)
+
+
+## Clip to the interval in which the moving plane-intersection line passes through a disc.
+static func _rotor_line_interval(interval: Vector2, offset: Vector3, motion: Vector3, radius: float) -> Vector2:
+	var a := motion.length_squared()
+	var b := 2.0 * offset.dot(motion)
+	var c := offset.length_squared() - radius * radius
+	if a < 0.000000000001:
+		return interval if c <= 0.00000001 else Vector2(1.0, 0.0)
+	var discriminant := b * b - 4.0 * a * c
+	if discriminant < 0.0:
+		return Vector2(1.0, 0.0)
+	var root := sqrt(discriminant)
+	return Vector2(maxf(interval.x, (-b - root) / (2.0 * a)), minf(interval.y, (-b + root) / (2.0 * a)))
+
+
+static func _rotor_line_data(relative: Vector3, an: Vector3, bn: Vector3) -> Array:
+	var cross := an.cross(bn)
+	var axis := cross.normalized()
+	var point := cross.cross(an) * (bn.dot(relative) / cross.length_squared())
+	var along := relative.dot(axis)
+	return [point, point + axis * along - relative, along]
+
+
+static func _rotor_line_overlap(t: float, start: Array, end: Array, ra: float, rb: float) -> float:
+	var qa: Vector3 = start[0].lerp(end[0], t)
+	var qb: Vector3 = start[1].lerp(end[1], t)
+	var along := lerpf(start[2], end[2], t)
+	return sqrt(maxf(0.0, ra * ra - qa.length_squared())) \
+		+ sqrt(maxf(0.0, rb * rb - qb.length_squared())) - absf(along)
+
+
+## For two zero-thickness discs the plane intersection is a line. Each clips it to an interval; the overlap
+## function is concave as the centers translate, so its maximum over the tick finds even a fast crossing.
+static func _thin_rotor_sweep(relative: Vector3, delta: Vector3, an: Vector3, bn: Vector3, ra: float, rb: float) -> bool:
+	var start := _rotor_line_data(relative, an, bn)
+	var end := _rotor_line_data(relative + delta, an, bn)
+	var interval := _rotor_line_interval(Vector2(0.0, 1.0), start[0], end[0] - start[0], ra)
+	interval = _rotor_line_interval(interval, start[1], end[1] - start[1], rb)
+	if interval.x > interval.y:
+		return false
+	var lo := interval.x
+	var hi := interval.y
+	for i in 48:
+		var left := (2.0 * lo + hi) / 3.0
+		var right := (lo + 2.0 * hi) / 3.0
+		if _rotor_line_overlap(left, start, end, ra, rb) < _rotor_line_overlap(right, start, end, ra, rb):
+			lo = left
+		else:
+			hi = right
+	return maxf(_rotor_line_overlap(interval.x, start, end, ra, rb),
+		maxf(_rotor_line_overlap(interval.y, start, end, ra, rb), _rotor_line_overlap((lo + hi) * 0.5, start, end, ra, rb))) >= -0.000001
+
+
+static func _parallel_rotor_sweep(relative: Vector3, delta: Vector3, normal: Vector3, reach: float, thickness: float) -> bool:
+	var h0 := relative.dot(normal)
+	var h1 := (relative + delta).dot(normal)
+	var interval := _rotor_clip_interval(Vector2(0.0, 1.0), thickness - h0, thickness - h1)
+	interval = _rotor_clip_interval(interval, thickness + h0, thickness + h1)
+	if interval.x > interval.y:
+		return false
+	var planar := relative - normal * h0
+	var motion := delta - normal * delta.dot(normal)
+	var t := interval.x
+	if motion.length_squared() > 0.0:
+		t = clampf(-planar.dot(motion) / motion.length_squared(), interval.x, interval.y)
+	return (planar + motion * t).length_squared() <= reach * reach + 0.000001
+
+
+static func _rotor_disc_support(direction: Vector3, normal: Vector3, radius: float, thickness: float) -> Vector3:
+	var axial := direction.dot(normal)
+	var radial := direction - normal * axial
+	var support := radial.normalized() * radius if radial.length_squared() > 0.000000000001 else Vector3.ZERO
+	return support + normal * (thickness if axial >= 0.0 else -thickness)
+
+
+## The support of the Minkowski difference extruded by relative travel. GJK then tests the entire sweep, not samples.
+static func _rotor_sweep_support(direction: Vector3, relative: Vector3, delta: Vector3, an: Vector3, bn: Vector3,
+		ra: float, rb: float, ha: float, hb: float) -> Vector3:
+	return relative + (delta if delta.dot(direction) > 0.0 else Vector3.ZERO) \
+		+ _rotor_disc_support(direction, an, ra, ha) - _rotor_disc_support(-direction, bn, rb, hb)
+
+
+## Closest point to the origin in a simplex; enumerate its faces, retaining only the closest valid face.
+static func _rotor_closest_simplex(points: Array[Vector3]) -> Dictionary:
+	var best := Vector3.INF
+	var best_face: Array[Vector3] = []
+	for mask in range(1, 1 << points.size()):
+		var face: Array[Vector3] = []
+		for i in points.size():
+			if mask & (1 << i):
+				face.append(points[i])
+		var p := face[0]
+		var weights := [1.0]
+		if face.size() == 2:
+			var d := face[1] - face[0]
+			if d.length_squared() < 0.000000000001:
+				continue
+			var u := -p.dot(d) / d.length_squared()
+			weights = [1.0 - u, u]
+			p += d * u
+		elif face.size() == 3:
+			var d := face[1] - face[0]
+			var e := face[2] - face[0]
+			var dd := d.dot(d)
+			var de := d.dot(e)
+			var ee := e.dot(e)
+			var det := dd * ee - de * de
+			if absf(det) < 0.000000000001:
+				continue
+			var pd := -p.dot(d)
+			var pe := -p.dot(e)
+			var u := (pd * ee - pe * de) / det
+			var v := (pe * dd - pd * de) / det
+			weights = [1.0 - u - v, u, v]
+			p += d * u + e * v
+		elif face.size() == 4:
+			var d := face[1] - face[0]
+			var e := face[2] - face[0]
+			var f := face[3] - face[0]
+			var det := d.dot(e.cross(f))
+			if absf(det) < 0.000000000001:
+				continue
+			var u := (-p).dot(e.cross(f)) / det
+			var v := d.dot((-p).cross(f)) / det
+			var w := d.dot(e.cross(-p)) / det
+			weights = [1.0 - u - v - w, u, v, w]
+			p += d * u + e * v + f * w
+		var valid := true
+		for weight in weights:
+			if weight < -0.000001:
+				valid = false
+				break
+		if not valid:
+			continue
+		if p.length_squared() < best.length_squared():
+			best = p
+			best_face = face
+	return {"point": best, "face": best_face}
+
+
+static func _rotor_cylinders_sweep(relative: Vector3, delta: Vector3, an: Vector3, bn: Vector3,
+		ra: float, rb: float, ha: float, hb: float) -> bool:
+	var simplex: Array[Vector3] = [_rotor_sweep_support(Vector3.RIGHT, relative, delta, an, bn, ra, rb, ha, hb)]
+	var closest := simplex[0]
+	for iteration in 64:
+		if closest.length_squared() < 0.0000000001:
+			return true
+		var next := _rotor_sweep_support(-closest, relative, delta, an, bn, ra, rb, ha, hb)
+		var improvement := closest.length_squared() - closest.dot(next)
+		if improvement <= 0.00000001:
+			return false
+		simplex.append(next)
+		var result := _rotor_closest_simplex(simplex)
+		closest = result["point"]
+		simplex.assign(result["face"])
+	return closest.length_squared() < 0.00000001
+
+
+## Run only on the simulation authority; take_damage emits the same destruction and falling-wreck events as a sub missile.
+static func collide_rotors(previous: Dictionary, vehicles: Array) -> void:
+	for i in vehicles.size():
+		var a: Vehicle = vehicles[i]
+		if not is_instance_valid(a) or not previous.has(a):
+			continue
+		for j in range(i + 1, vehicles.size()):
+			var b: Vehicle = vehicles[j]
+			if not is_instance_valid(b) or not previous.has(b):
+				continue
+			var a1 := a.rotor_collision_state()
+			var b1 := b.rotor_collision_state()
+			if a1.is_empty() or b1.is_empty():
+				continue
+			var a0: Dictionary = previous[a]
+			var b0: Dictionary = previous[b]
+			# A helicopter becoming airborne this tick is eligible immediately, without sweeping its protected launch.
+			if a0.is_empty() or b0.is_empty():
+				a0 = a1
+				b0 = b1
+			if rotor_sweep_intersects(a0, a1, b0, b1):
+				a.take_damage(a.health, true)
+				b.take_damage(b.health, true)
 
 
 ## The bunker lift moves 0.3 px a tick, up (`sub_437E50`) and down (`sub_437EF0`): 19660 / 0x10000.
@@ -1044,6 +1361,12 @@ func sound_at() -> Vector3:
 	return MapWorld.to_3d(x, z, altitude)
 
 
+## Pitch and bank shared by the rendered Open Fire model and its swept rotor envelope.
+func _helicopter_visual_tilt() -> Vector2:
+	var fwd_speed := _heli_vel.dot(Vector2(sin(heading), cos(heading)))
+	return Vector2(-clampf(fwd_speed * 0.03, -0.25, 0.25), clampf(_heli_yaw_rate * 0.25, -0.35, 0.35))
+
+
 func _sync_visual() -> void:
 	var y := altitude - _sink_px / MapWorld.PX_PER_WORLD - lift_drop()
 	if kind != "helicopter" and world.water_level(x, z) > 0:
@@ -1056,10 +1379,10 @@ func _sync_visual() -> void:
 	if _original:
 		pass  # it stays level
 	elif kind == "helicopter" and altitude > 0.0:
-		# Bank into turns and pitch with speed, purely cosmetic.
-		var fwd_speed := _heli_vel.dot(Vector2(sin(heading), cos(heading)))
-		rotation.x = -clampf(fwd_speed * 0.03, -0.25, 0.25)
-		rotation.z = clampf(_heli_yaw_rate * 0.25, -0.35, 0.35)
+		# Bank into turns and pitch with speed.
+		var tilt := _helicopter_visual_tilt()
+		rotation.x = tilt.x
+		rotation.z = tilt.y
 	elif kind != "helicopter":
 		rotation.x = -clampf(drive_speed * 0.004, -0.04, 0.04)
 	if _turret and not _wrecked_visual:

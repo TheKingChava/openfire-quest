@@ -137,6 +137,9 @@ var vehicle_stats: Dictionary
 var seats: Array[Seat] = []
 var flags: Array[Dictionary] = []
 var result := -1  # winning team, -1 while playing
+var online_round := 0
+var round_closed := false
+var online_waiting: Array[int] = []
 var wrecks: Array[Vehicle] = []
 var autoplay := false
 ## Non-null only in the standalone Quest build; the same simulation consumes its controller input.
@@ -328,7 +331,8 @@ func start(entry: Dictionary, p_mode: int = Mode.SOLO) -> bool:
 		var bunkers: Array = world.bunkers[flag_team(seat.team)]
 		seat.has_pad = not bunkers.is_empty()
 		if seat.has_pad:
-			var b: Vector2i = bunkers[0]
+			var pad_index := 1 if team_match() and flag_team(i) != i and bunkers.size() > 1 else 0
+			var b: Vector2i = bunkers[pad_index]
 			seat.pad = world.cell_center(b.x, b.y)
 		seat.local = mode == Mode.SOLO or mode == Mode.HOTSEAT or (mode in [Mode.HOST, Mode.VS_CPU] and i == 0) or (mode == Mode.CLIENT and i == local_slot)
 		seat.bindings = Bindings.for_slot(0 if mode != Mode.HOTSEAT else i, mode != Mode.HOTSEAT)
@@ -718,7 +722,7 @@ func pool_action(seat: Seat, action: String, arg: int = 0) -> void:
 	if seat.state != State.POOL or seat.out or result >= 0:
 		return
 	if mode == Mode.CLIENT:
-		rpc_id(1, "net_pool", action, arg)
+		rpc_id(1, "net_pool", action, arg, online_round)
 		return
 	match action:
 		"up", "down", "left", "right":
@@ -739,7 +743,7 @@ func pool_action(seat: Seat, action: String, arg: int = 0) -> void:
 ## (`MotorPool.launch_plan`).
 func _begin_launch(seat: Seat, kind: String) -> void:
 	if _shared_pad_busy(seat):
-		seat.pool_msg = "Your teammate is using the shared lift. Wait until it is clear."
+		seat.pool_msg = "Your deployment pad is occupied. Wait until it is clear."
 		_sfx_seat(seat, "OUTAMMO")
 		return
 	if seat.lives.get(kind, 0) <= 0 or not seat.has_pad:
@@ -757,7 +761,7 @@ func _begin_launch(seat: Seat, kind: String) -> void:
 
 func deploy(seat: Seat, kind: String) -> void:
 	if _shared_pad_busy(seat):
-		seat.pool_msg = "Your teammate is using the shared lift. Wait until it is clear."
+		seat.pool_msg = "Your deployment pad is occupied. Wait until it is clear."
 		if team_match() and seat.fleet_reserved:
 			seat.lives[seat.launch_kind] += 1
 			seat.fleet_reserved = false
@@ -805,10 +809,12 @@ func _shared_pad_busy(seat: Seat) -> bool:
 	for other in seats:
 		if other == seat or not same_team(other.team, seat.team):
 			continue
-		if other.state in [State.LAUNCHING, State.LOWERING]:
+		if other.pad == seat.pad and other.state in [State.LAUNCHING, State.LOWERING]:
 			return true
-		if other.vehicle and not other.vehicle.drowned and Vector2(other.vehicle.x, other.vehicle.z).distance_to(seat.pad) < PAD_ARM_DIST:
-			return true
+		if other.vehicle and not other.vehicle.drowned:
+			var clearance := PAD_ARM_DIST if other.pad == seat.pad else other.vehicle.radius + 1.2
+			if Vector2(other.vehicle.x, other.vehicle.z).distance_to(seat.pad) < clearance:
+				return true
 	return false
 
 
@@ -996,6 +1002,9 @@ func _physics_process(dt: float) -> void:
 		if seat.vehicle and not seat.vehicle.drowned:
 			all.append(seat.vehicle)
 	all.append_array(wrecks)
+	var rotor_previous := {}
+	for v: Vehicle in all:
+		rotor_previous[v] = v.rotor_collision_state()
 	for seat in seats:
 		if seat.state == State.POOL:
 			seat.pool_light = mini(seat.pool_light + MotorPool.LIGHT_STEP, MotorPool.LIT)
@@ -1038,6 +1047,7 @@ func _physics_process(dt: float) -> void:
 				seat.view.fade_out()
 			if seat.lower_tick >= LOWER_POOL_TICK:
 				_enter_pool(seat, "Back in the bunker.")
+	Vehicle.collide_rotors(rotor_previous, all)
 	_update_flags()
 	var alive: Array = []
 	for seat in seats:
@@ -1331,8 +1341,10 @@ func _flag_look(flag_team: int, at: Vector2) -> void:
 
 
 @rpc("authority", "call_remote", "reliable")
-func net_flag_look(slot: int, at: Vector2) -> void:
-	if _late(net_flag_look.bind(slot, at)):
+func net_flag_look(slot: int, at: Vector2, epoch: int = 0) -> void:
+	if round_closed or epoch != online_round:
+		return
+	if _late(net_flag_look.bind(slot, at, epoch)):
 		return
 	if _fog and _fog.private_online and not _fog.is_explored(at):
 		return
@@ -1903,7 +1915,7 @@ func _update_hatch(seat: Seat) -> void:
 	var v := seat.vehicle
 	if team_match():
 		for other in seats:
-			if same_team(other.team, seat.team) and other.vehicle and other.vehicle.on_lift():
+			if same_team(other.team, seat.team) and other.pad == seat.pad and other.vehicle and other.vehicle.on_lift():
 				v = other.vehicle
 				break
 	if v == null or not is_instance_valid(v) or not v.on_lift():
@@ -1922,7 +1934,7 @@ func _update_views() -> void:
 			# and hatch halves in the one dark shade (cels 829 / 830 and 822–825).
 			var lit := _can_go_down(seat) or (seat.vehicle != null and seat.vehicle.is_landing() and seat.state == State.DRIVING)
 			if team_match():
-				lit = lit or seats.any(func(other: Seat) -> bool: return same_team(other.team, seat.team) and _can_go_down(other))
+				lit = lit or seats.any(func(other: Seat) -> bool: return same_team(other.team, seat.team) and other.pad == seat.pad and _can_go_down(other))
 			terrain.set_pad_lit(seat.pad, lit)
 			_update_hatch(seat)
 	for seat in seats:
@@ -1945,7 +1957,7 @@ func _update_views() -> void:
 		# The other player's bunker and vehicle only show in two-player games.
 		var m: Array = []
 		for other in seats:
-			if other.has_pad and (other == seat or seats.size() > 1) and (not team_match() or other.team == flag_team(other.team)):
+			if other.has_pad and (other == seat or seats.size() > 1):
 				m.append({"pos": other.pad, "type": "bunker", "team": other.team})
 		for team in flags.size():
 			var flag := flags[team]
@@ -2248,7 +2260,7 @@ func _sfx_seat(seat: Seat, name_: String) -> void:
 		else:
 			var peer = peer_slots.find_key(seat.slot)
 			if peer != null and peer in multiplayer.get_peers():
-				rpc_id(peer, "net_sfx", name_)
+				rpc_id(peer, "net_sfx", name_, null, null, online_round)
 
 
 ## Whether a match on the map with this id can earn medals and count towards them: not a self-made map ("custom:":
@@ -2326,8 +2338,10 @@ func _win(team: int) -> void:
 					"lost": seat.lost, "kinds_used": seat.kinds_used, "ai": ai_difficulty, "moved_flag": seat.moved_flag,
 				})
 	Progress.flush()
-	_can_continue = (won_locally or mode == Mode.HOTSEAT) and mode in [Mode.SOLO, Mode.HOTSEAT, Mode.VS_CPU]
+	_can_continue = mode in [Mode.HOST, Mode.CLIENT] or ((won_locally or mode == Mode.HOTSEAT) and mode in [Mode.SOLO, Mode.HOTSEAT, Mode.VS_CPU])
 	var show_end := func() -> void:
+		if round_closed:
+			return
 		var end := EndScreen.new()
 		# The winner's banner; after a defeat the local side's, greyed. Medals: what unlocked during this match.
 		var victory := won_locally or mode == Mode.HOTSEAT
@@ -2337,6 +2351,7 @@ func _win(team: int) -> void:
 		end.defeat = not victory
 		end.medals = Achievements.match_unlocks()
 		end.hall_of_fame_offered = not hall_of_fame_requested.get_connections().is_empty()
+		end.online_match = mode in [Mode.HOST, Mode.CLIENT]
 		add_child(end)
 		# After a local win, Continue (the default) goes on to the map selector with the next map picked.
 		end.setup(title, subtitle, UiTheme.ACCENT if victory else UiTheme.DANGER, rows, minutes, _can_continue)
@@ -2350,6 +2365,8 @@ func _win(team: int) -> void:
 		add_child(clip)
 		clip.setup(rfm.difficulty, quest_controls != null)
 		clip.finished.connect(func() -> void:
+			if round_closed:
+				return
 			audio.music("win")
 			show_end.call())
 		return
@@ -2404,7 +2421,13 @@ func _to_client(method: String, args: Array) -> void:
 	if multiplayer.multiplayer_peer == null:
 		return
 	for peer in multiplayer.get_peers():
-		callv("rpc_id", [peer, method] + args)
+		if peer in online_waiting:
+			continue
+		var params := args.duplicate()
+		if method == "net_sfx":
+			while params.size() < 3:
+				params.append(null)
+		callv("rpc_id", [peer, method] + params + [online_round])
 
 
 func _snapshot() -> Dictionary:
@@ -2417,7 +2440,7 @@ func _snapshot() -> Dictionary:
 	var f: Array = []
 	for flag in flags:
 		f.append({"s": flag["state"], "p": flag["pos"], "c": flag["carrier"]})
-	return {"t": _frame, "seats": s, "flags": f, "proj": projectiles.export_state(), "tur": turrets.export_state(), "tr": troops.export_state(), "hz": hazards.export_state(), "res": result, "rr": _win_reason, "cf": ceasefire_left}
+	return {"round": online_round, "t": _frame, "seats": s, "flags": f, "proj": projectiles.export_state(), "tur": turrets.export_state(), "tr": troops.export_state(), "hz": hazards.export_state(), "res": result, "rr": _win_reason, "cf": ceasefire_left}
 
 
 func _client_frame(dt: float) -> void:
@@ -2446,7 +2469,7 @@ func _client_frame(dt: float) -> void:
 			_input_log.append([_input_seq, input])
 			if _input_log.size() > INPUT_LOG:
 				_input_log.pop_front()
-		rpc_id(1, "net_input", input, _input_seq)
+		rpc_id(1, "net_input", input, _input_seq, online_round)
 	var snap := _client_snapshot
 	if snap.is_empty():
 		return
@@ -2611,7 +2634,9 @@ func _release_late() -> void:
 
 
 @rpc("any_peer", "call_remote", "unreliable_ordered")
-func net_input(d: Dictionary, number: int = 0) -> void:
+func net_input(d: Dictionary, number: int = 0, epoch: int = 0) -> void:
+	if round_closed or epoch != online_round:
+		return
 	# The sender is only known while the call comes in, not when a delayed one runs.
 	_take_input(multiplayer.get_remote_sender_id() if is_inside_tree() else 0, d, number)
 
@@ -2649,7 +2674,9 @@ static func sanitize_net_input(d: Dictionary) -> Dictionary:
 
 
 @rpc("any_peer", "call_remote", "reliable")
-func net_pool(action: String, arg: int) -> void:
+func net_pool(action: String, arg: int, epoch: int = 0) -> void:
+	if round_closed or epoch != online_round:
+		return
 	_take_pool(multiplayer.get_remote_sender_id() if is_inside_tree() else 0, action, arg)
 
 
@@ -2664,19 +2691,23 @@ func _take_pool(sender: int, action: String, arg: int) -> void:
 
 
 @rpc("authority", "call_remote", "unreliable_ordered")
-func net_snapshot(packed: PackedByteArray, raw_size: int) -> void:
-	if _late(net_snapshot.bind(packed, raw_size), true):
+func net_snapshot(packed: PackedByteArray, raw_size: int, epoch: int = 0) -> void:
+	if round_closed or epoch != online_round:
+		return
+	if _late(net_snapshot.bind(packed, raw_size, epoch), true):
 		return
 	var d = bytes_to_var(packed.decompress(raw_size, FileAccess.COMPRESSION_ZSTD))
-	if d is Dictionary:
+	if d is Dictionary and int(d.get("round", 0)) == online_round:
 		_client_snapshot = d
 		_snapshots += 1
 
 
 ## Online guest: the host's follow camera pick (`camera_style`), for this player's view too.
 @rpc("authority", "call_remote", "reliable")
-func net_camera(style: String) -> void:
-	if _late(net_camera.bind(style)):
+func net_camera(style: String, epoch: int = 0) -> void:
+	if round_closed or epoch != online_round:
+		return
+	if _late(net_camera.bind(style, epoch)):
 		return
 	set_camera_style(style)
 
@@ -2689,15 +2720,19 @@ func set_camera_style(style: String) -> void:
 
 
 @rpc("authority", "call_remote", "reliable")
-func net_cell(col: int, row: int, stage: int, crushed: bool) -> void:
-	if _late(net_cell.bind(col, row, stage, crushed)):
+func net_cell(col: int, row: int, stage: int, crushed: bool, epoch: int = 0) -> void:
+	if round_closed or epoch != online_round:
+		return
+	if _late(net_cell.bind(col, row, stage, crushed, epoch)):
 		return
 	world.set_stage(col, row, stage, crushed)
 
 
 @rpc("authority", "call_remote", "reliable")
-func net_fx(kind: String, at: Vector3, scale_: float) -> void:
-	if _late(net_fx.bind(kind, at, scale_)):
+func net_fx(kind: String, at: Vector3, scale_: float, epoch: int = 0) -> void:
+	if round_closed or epoch != online_round:
+		return
+	if _late(net_fx.bind(kind, at, scale_, epoch)):
 		return
 	fx.play(kind, at, scale_)
 	var big := kind.begins_with("big:") or kind.begins_with("breakup:helicopter")
@@ -2706,11 +2741,20 @@ func net_fx(kind: String, at: Vector3, scale_: float) -> void:
 
 
 @rpc("authority", "call_remote", "reliable")
-func net_sfx(name_: String, at: Variant = null, visibility_at: Variant = null) -> void:
-	if _late(net_sfx.bind(name_, at, visibility_at)):
+func net_sfx(name_: String, at: Variant = null, visibility_at: Variant = null, epoch: int = 0) -> void:
+	if round_closed or epoch != online_round:
+		return
+	if _late(net_sfx.bind(name_, at, visibility_at, epoch)):
 		return
 	if Audio.allows_position(visibility_at):
 		audio.play(name_, at)
+
+
+@rpc("authority", "call_remote", "reliable")
+func net_round_end(winner: int, reason: String, epoch: int) -> void:
+	if not round_closed and epoch == online_round and result < 0:
+		_win_reason = reason
+		_win(winner)
 
 
 ## Online host: the joining player's name arrives after the match has started.

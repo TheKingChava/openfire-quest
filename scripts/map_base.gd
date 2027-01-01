@@ -56,16 +56,18 @@ var _cells := PackedInt32Array()
 var _rng: RandomNumberGenerator
 var _mirrored := true  # the map is point-symmetric, so the plan has to work turned round too
 var _turrets := 1.0  # how readily turrets are set inside the base (MapGenerator.DEFENCES_FACTOR)
+var _team_pads := false
 
 
 ## Draws a plan. `big` (0–2) is the map's size; `with_flag`: false leaves the flag houses out (an island a jeep can't
 ## reach, the player's own base on a one-player map); `with_bunker`: false gives a HOME without one (the enemy's); `mirrored`: false for a one-player map.
-static func draw(rng: RandomNumberGenerator, a_kind: Kind, big: int, turrets: float, with_flag: bool = true, with_bunker: bool = true, mirrored: bool = true) -> MapBase:
+static func draw(rng: RandomNumberGenerator, a_kind: Kind, big: int, turrets: float, with_flag: bool = true, with_bunker: bool = true, mirrored: bool = true, team_pads: bool = false) -> MapBase:
 	var b := MapBase.new()
 	b._mirrored = mirrored
 	b._rng = rng
 	b.kind = a_kind
 	b._turrets = turrets
+	b._team_pads = team_pads
 	match a_kind:
 		Kind.HOME:
 			b._draw_home(with_flag, with_bunker)
@@ -133,6 +135,9 @@ func _draw_home(with_flag: bool, with_bunker: bool) -> void:
 	var yard := 3 if _rng.randf() < 0.6 else 5
 	var garden := _rng.randi_range(5, 7)
 	var deep := 3 if _rng.randf() < 0.7 else 5
+	if _team_pads:
+		yard = 9
+		deep = 9
 	var turn := _rng.randf() < 0.5
 	var flip_x := _rng.randf() < 0.5
 	var flip_y := _rng.randf() < 0.5
@@ -294,6 +299,11 @@ func _bunker(r: Rect2i) -> void:
 	bunker = r.position + r.size / 2
 	_lay(bunker, BUNKER)
 	_lane(bunker, r)
+	if _team_pads:
+		# Leave room for both helicopter rotors and their autonomous climb drift.
+		# Ground vehicles roll out along the other axis, away from the other pad.
+		var second := bunker + Vector2i.RIGHT * 4
+		_lay(second, BUNKER)
 
 
 ## A flag house (or, without one, an outpost) in the middle of a planted block, a lane from the street to its door,

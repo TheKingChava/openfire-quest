@@ -74,6 +74,8 @@ var _art_unread := false
 var _maps: Array = []
 var _args := {}
 var _game: Game
+var _retired_game: Game
+var _online_hof := false
 var _quest_tabletop: QuestTabletop
 ## The headset's update (`QuestUpdater`), and the status line of the screen that shows it.
 var _quest_update: QuestUpdater
@@ -210,7 +212,7 @@ func _ready() -> void:
 	sm.peer_authentication_failed.connect(_on_auth_failed)
 	multiplayer.connected_to_server.connect(func() -> void: _set_status("Connected. Waiting for the host to start…", Kit.GREEN_OK))
 	multiplayer.connection_failed.connect(func() -> void: _set_status("Could not connect.", LAMP_RED); _close_peer())
-	multiplayer.server_disconnected.connect(func() -> void: _back_to_menu("The host left the game."))
+	multiplayer.server_disconnected.connect(func() -> void: _back_to_menu("The host closed the lobby."))
 
 	Progress.unlock_all = _args.has("unlock-all") or (OS.is_debug_build() and bool(Progress.setting("unlock_all", false)))
 	var mode_arg: String = _args.get("mode", "solo" if _args.has("map") else "")
@@ -1157,11 +1159,18 @@ func _choose_map(mode: int) -> void:
 		_level = levels[0]
 	if not levels.is_empty() and _level not in [RANDOM_LEVEL, CUSTOM_LEVEL] and (not levels.has(_level) or not Progress.level_unlocked(_maps, player_mode, _level)):
 		_level = levels[0]
-	var generated_lobby := host and _random_players() > 2
+	var lobby_players := _lobby.sides if _lobby.between_rounds else _random_players()
+	var generated_lobby := host and lobby_players > 2
 	if generated_lobby:
 		_level = RANDOM_LEVEL
 	_menu_screen()
-	var back := func() -> void: _setup_match(mode)
+	var back := func() -> void:
+		if host and _lobby.between_rounds:
+			_show_persistent_lobby()
+		else:
+			_setup_match(mode)
+	if host and _lobby.between_rounds:
+		_screen.set_meta("back", back)
 	if _quest_tabletop and mode != Game.Mode.HOST:
 		_screen.set_meta("missions", mode)
 	if _quest_tabletop == null:
@@ -1251,11 +1260,11 @@ func _choose_map(mode: int) -> void:
 			_random_seed = _new_random_seed()
 		var options := _random_options()
 		if host:
-			options["players"] = _random_players()
-			options["teams"] = _random_players() == 4 and bool(Progress.setting("online_2v2", false))
+			options["players"] = lobby_players
+			options["teams"] = _lobby.team_mode if _lobby.between_rounds else (_random_players() == 4 and bool(Progress.setting("online_2v2", false)))
 		entries = [_random_entry(_random_seed, player_mode, options)]
 		_selected = entries[0]
-		tab_title = "Generated map · %d players" % _random_players() if generated_lobby else "★ Random map"
+		tab_title = "Generated map · %d players" % lobby_players if generated_lobby else "★ Random map"
 	elif _level == CUSTOM_LEVEL:
 		entries = custom
 		tab_title = "Add-ons · %d %s" % [entries.size(), "map" if entries.size() == 1 else "maps"]
@@ -1348,8 +1357,8 @@ func _choose_map(mode: int) -> void:
 		rows.add_child(pair_row)
 		rows.add_child(_gap(4))
 		rows.add_child(fleet_set)
-		var players := _random_players() if host else 2
-		if host:
+		var players := lobby_players if host else 2
+		if host and not _lobby.between_rounds:
 			var multi_row := HBoxContainer.new()
 			multi_row.add_theme_constant_override("separation", 28)
 			multi_row.add_child(option_set.call("players", "Players", ["2", "3", "4"], players - 2,
@@ -1458,7 +1467,7 @@ func _choose_map(mode: int) -> void:
 	else:
 		_plate(bar, "Configure", _open_configure, "Configure · graphics, sound and controls")
 		if host:
-			_plate(bar, "Back", _show_online, "Back · online")
+			_plate(bar, "Back", back if _lobby.between_rounds else _show_online, "Back · online")
 		else:
 			if mode == Game.Mode.SOLO:
 				_plate(bar, "Switch to vs computer", func() -> void: _choose_map(Game.Mode.VS_CPU), "Switch to vs computer · choose a two-player map and skill")
@@ -1467,11 +1476,15 @@ func _choose_map(mode: int) -> void:
 			_plate(bar, "Online", _show_online, "Online · host or join another Quest")
 		if _quest_update and not _quest_update.release.is_empty() and not host:
 			_plate(bar, "Update", _show_quest_update, "Update · Open Fire %s is out" % _quest_update.release["version"])
-	var go := _plate(bar, "Host game" if host else "Start", func() -> void:
+	var go := _plate(bar, ("Use map" if _lobby.between_rounds else "Host game") if host else "Start", func() -> void:
 		if _selected.is_empty():
 			return
 		if host:
-			_host(_selected)
+			if _lobby.between_rounds:
+				_lobby.choose_map(_selected)
+				_show_persistent_lobby()
+			else:
+				_host(_selected)
 		else:
 			_start(_selected, mode), "Start · play the map")
 	go.primary = true
@@ -1579,18 +1592,21 @@ var _scores_mode := "1player"
 const HALL_TABS := ["1player", "2player", "online", "achievements"]
 
 
-func _show_high_scores(mode: String = "") -> void:
+func _show_high_scores(mode: String = "", return_to: Callable = Callable()) -> void:
 	if mode != "":
 		_scores_mode = mode
 	var at := maxi(0, HALL_TABS.find(_scores_mode))
 	_scores_mode = HALL_TABS[at]
 	_menu_screen()
-	_screen.set_meta("back", _show_title)  # Esc
+	var leave := return_to if return_to.is_valid() else _show_title
+	if return_to.is_valid():
+		_screen.set_meta("online_hof", true)
+	_screen.set_meta("back", leave)  # Esc
 	var names := ["Training", "Tournament", "Online", "Medals %d/%d" % [Achievements.unlocked_count(), Achievements.LIST.size()]]
 	_screen.add_child(MenuParts.tabs(names, at, func(i: int) -> void:
 		if HALL_TABS[i] != _scores_mode:
 			_focus_after = "tab:%d" % i
-			_show_high_scores(HALL_TABS[i])))
+			_show_high_scores(HALL_TABS[i], return_to)))
 	var b := _bunker("Medals" if _scores_mode == "achievements" else "Hall of fame · " + names[at])
 	var bar := _plate_bar()
 	var hint := "Best winning time on each map · ← → tables"
@@ -1598,7 +1614,7 @@ func _show_high_scores(mode: String = "") -> void:
 		hint = "Online board · lobby matches on returnfire.cc (direct-IP games don't count) · ← → tables"
 	elif _scores_mode == "achievements":
 		hint = "Medals · %d of %d earned · ← → tables" % [Achievements.unlocked_count(), Achievements.LIST.size()]
-	var back := _plate(bar, "Back", _show_title, hint)
+	var back := _plate(bar, "Back", leave, hint)
 	var scroll: ScrollContainer
 	match _scores_mode:
 		"achievements":
@@ -1611,7 +1627,7 @@ func _show_high_scores(mode: String = "") -> void:
 		for dir in [-1, 1]:
 			if e.is_action_pressed("ui_left" if dir < 0 else "ui_right"):
 				back.accept_event()
-				_show_high_scores(HALL_TABS[posmod(at + dir, HALL_TABS.size())])
+				_show_high_scores(HALL_TABS[posmod(at + dir, HALL_TABS.size())], return_to)
 				return
 		if scroll:
 			_scroll_keys(e, scroll.get_v_scroll_bar(), back))
@@ -2438,6 +2454,9 @@ func _relook() -> void:
 
 ## Start a match on `entry`; false (and back to the menu with a message) when its map can't be loaded.
 func _start(entry: Dictionary, mode: int) -> bool:
+	if is_instance_valid(_retired_game):
+		_retired_game.free()
+		_retired_game = null
 	Progress.flush()
 	_detach_editor()
 	if _screen:
@@ -2458,6 +2477,7 @@ func _start(entry: Dictionary, mode: int) -> bool:
 			TeamPalette.use(_online_colors if mode == Game.Mode.HOST and _online_colors.size() == 2 else TeamPalette.saved())
 	_use_look()
 	_game = Game.new()
+	_game.online_round = int(lobby.get("round", 0))
 	_game.name = "Game"
 	if _quest_tabletop:
 		_game.quest_controls = _quest_tabletop
@@ -2475,6 +2495,8 @@ func _start(entry: Dictionary, mode: int) -> bool:
 		_game.autoplay_mode = _args["autoplay"]
 	_game.fog_of_war = _host_fog if mode == Game.Mode.CLIENT else bool(Progress.setting(
 		"online_fog_of_war" if mode == Game.Mode.HOST else "fog_of_war", mode == Game.Mode.HOST))
+	if mode == Game.Mode.CLIENT:
+		_game.ceasefire_sec = 60.0 * int(lobby.get("ceasefire_min", 0))
 	if mode in [Game.Mode.HOTSEAT, Game.Mode.VS_CPU, Game.Mode.HOST]:
 		_game.ceasefire_sec = 60.0 * float(_args.get("ceasefire", Progress.setting("ceasefire_min", 0)))
 	add_child(_game)
@@ -2590,7 +2612,8 @@ func _leave_match(restore: bool) -> bool:
 	if _game:
 		_game.queue_free()
 		_game = null
-	_lobby.reset()
+	if restore or not _lobby.between_rounds:
+		_lobby.reset()
 	RecompAchievements.now_playing("In the menus")
 	_args.erase("vehicle")
 	_args.erase("vehicle2")
@@ -2622,11 +2645,18 @@ func _back_to_menu(reason: String) -> void:
 ## by level, in list order, in the levels now open), or simply the next one when every open map is won.
 ## Victory → HALL OF FAME: leave the match for the Hall of Fame (a test drive goes back to the editor as usual).
 func _hall_of_fame_after() -> void:
+	if _game != null and _game.mode in [Game.Mode.HOST, Game.Mode.CLIENT] and _game.result >= 0:
+		_online_hof = true
+		_lobby.return_to_lobby()
+		return
 	if not _leave_match(true):
 		_show_high_scores.call_deferred()
 
 
 func _continue_after(entry: Dictionary, mode: int) -> void:
+	if mode in [Game.Mode.HOST, Game.Mode.CLIENT]:
+		_lobby.return_to_lobby()
+		return
 	if _leave_match(false):
 		return
 	if str(entry["id"]).begins_with(CUSTOM_PREFIX):
@@ -2669,12 +2699,108 @@ func _next_match(mode: int) -> void:
 	_choose_map.call_deferred(mode)
 
 
+func _retire_online_match() -> void:
+	if _game == null:
+		return
+	if is_instance_valid(_settings_page):
+		_close_settings_page()
+	_retired_game = _game
+	_game = null
+	_retired_game.round_closed = true
+	_retired_game.process_mode = Node.PROCESS_MODE_DISABLED
+	_retired_game.visible = false
+	for layer: CanvasLayer in _retired_game.find_children("*", "CanvasLayer", true, false):
+		layer.hide()
+	for player: AudioStreamPlayer in _retired_game.find_children("*", "AudioStreamPlayer", true, false):
+		player.stop()
+	for child: Node in _retired_game.get_children():
+		_retired_game.remove_child(child)
+		child.queue_free()
+	_retired_game.seats.clear()
+	_retired_game.flags.clear()
+	_retired_game.wrecks.clear()
+	_retired_game._late_calls.clear()
+	if _quest_tabletop:
+		_quest_tabletop.place_game(null)
+	_args.erase("vehicle")
+	_args.erase("vehicle2")
+	if _online_hof:
+		_online_hof = false
+		_show_high_scores.call_deferred("", _show_persistent_lobby)
+
+
+func _show_persistent_lobby() -> void:
+	_menu_screen()
+	_screen.set_meta("persistent_lobby", true)
+	var leave := func() -> void:
+		_close_peer()
+		_show_new_game()
+	_screen.set_meta("back", leave)
+	var players := Bunker.new("Lobby · %d players" % _lobby.sides)
+	MenuParts.anchor(players, 0, 0, 1, 1, MenuParts.SIDE, MenuParts.TOP, -480, -MenuParts.BOTTOM)
+	_screen.add_child(players)
+	_lobby._show_players(players.content, _lobby.roster)
+	if not multiplayer.is_server():
+		if _lobby.team_mode:
+			_lobby._team_choices(players.content, _lobby.roster, _lobby.local_slot, false)
+		_lobby._colour_choices(players.content, _lobby.roster, _lobby.local_slot, false)
+	var info := Bunker.new("Next match")
+	MenuParts.anchor(info, 1, 0, 1, 1, -450, MenuParts.TOP, -MenuParts.SIDE, -MenuParts.BOTTOM)
+	_screen.add_child(info)
+	var title := Kit.text(str(_lobby.setup.get("map", "Host chooses the next map")), 22)
+	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	info.content.add_child(title)
+	var description := Kit.text(str(_lobby.setup.get("description", "")), 16, Kit.TEXT_DIM)
+	description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	info.content.add_child(description)
+	if multiplayer.is_server():
+		info.content.add_child(MenuParts.caption("Fog of war"))
+		info.content.add_child(_on_off(bool(Progress.setting("online_fog_of_war", true)), func(on: bool) -> void:
+			Progress.set_setting("online_fog_of_war", on)
+			_lobby.invalidate()
+			_lobby._send(), "lobby-fog"))
+		info.content.add_child(MenuParts.caption("Ceasefire (minutes)"))
+		info.content.add_child(MenuParts.chips(["Off", "1", "3", "5", "10"],
+			maxi(0, CEASEFIRE_MIN.find(int(Progress.setting("ceasefire_min", 0)))), func(i: int) -> void:
+				Progress.set_setting("ceasefire_min", CEASEFIRE_MIN[i])
+				_lobby.invalidate()
+				_lobby._send(), 16, "lobby-ceasefire"))
+	else:
+		info.content.add_child(Kit.text("Fog of war: " + ("On" if _lobby.setup.get("fog", true) else "Off"), 18))
+		info.content.add_child(Kit.text("Ceasefire: %d min" % int(_lobby.setup.get("ceasefire", 0)), 18))
+	var bar := _plate_bar()
+	_plate(bar, "Leave lobby", leave, "Leave lobby · the host leaving closes it for everyone")
+	if multiplayer.is_server():
+		_plate(bar, "Choose map", func() -> void:
+			_lobby.invalidate()
+			_lobby._send()
+			_choose_map(Game.Mode.HOST), "Choose map · keep the current players and teams")
+	var peer := multiplayer.get_unique_id()
+	var is_ready := bool(_lobby.player_ready.get(peer, false))
+	var ready_button := _plate(bar, "Not ready" if is_ready else "Ready", func() -> void:
+		if multiplayer.is_server():
+			_lobby.set_ready(1, not is_ready, _lobby.revision)
+		else:
+			_lobby.net_ready.rpc_id(1, not is_ready, _lobby.revision, _lobby.round_id), "Ready · for the host's selected match")
+	ready_button.set_disabled_state(not bool(_lobby.setup.get("selected", false)))
+	if multiplayer.is_server():
+		var start := _plate(bar, "Start", _lobby._begin, "Start · everyone must be back and ready")
+		start.set_disabled_state(not _lobby.can_begin())
+		start.primary = true
+	bar.set_hint("Colours and teams stay. The host starts once everyone is ready.")
+	_focus(ready_button if not ready_button.disabled else bar.plates[0])
+
+
 func _close_peer() -> void:
 	_stop_radio()
 	_lobby.reset()
+	_online_hof = false
 	if multiplayer.multiplayer_peer and not multiplayer.multiplayer_peer is OfflineMultiplayerPeer:
 		multiplayer.multiplayer_peer.close()
 	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
+	if is_instance_valid(_retired_game):
+		_retired_game.queue_free()
+		_retired_game = null
 
 
 # ── online ────────────────────────────────────────────────────────────────────
@@ -2911,7 +3037,12 @@ func _map_bytes(entry: Dictionary) -> PackedByteArray:
 
 
 func _on_peer_connected(id: int) -> void:
-	if not multiplayer.is_server() or _pending_map.is_empty():
+	if not multiplayer.is_server():
+		return
+	if _lobby.between_rounds:
+		_lobby.join(id)
+		return
+	if _pending_map.is_empty():
 		return
 	if _lobby.sides > 2:
 		_lobby.join(id)
@@ -2925,11 +3056,16 @@ func _on_peer_connected(id: int) -> void:
 
 
 func _begin_online(id: int, colors: Array) -> void:
+	_lobby.adopt_two(id, colors)
 	var bytes := _map_bytes(_pending_map)
 	var payload := OnlineMatch.quest_payload(_pending_map, bytes) if _quest_tabletop else OnlineMatch.payload(_pending_map, bytes)
 	payload["fog_of_war"] = bool(Progress.setting("online_fog_of_war", true))
-	rpc_id(id, "net_begin", payload, Progress.player_name(0), colors, FollowCamera.style_wanted())
+	payload["round"] = _lobby.round_id
+	payload["ceasefire_min"] = int(Progress.setting("ceasefire_min", 0))
+	rpc_id(id, "net_begin", payload, Progress.player_name(0), colors, FollowCamera.style_wanted(),
+		{"slot": 1, "names": [Progress.player_name(0), "Player 2"], "fog": payload["fog_of_war"], "round": _lobby.round_id})
 	_stop_radio()
+	multiplayer.multiplayer_peer.refuse_new_connections = true
 	_online_colors = colors
 	_start(_pending_map, Game.Mode.HOST)
 	_online_colors = []
@@ -2943,7 +3079,7 @@ func _on_peer_disconnected(id: int) -> void:
 		_picking_peer = 0
 		_set_status("Waiting for a player…", Kit.AMBER)
 		return
-	if _lobby.sides > 2:
+	if _lobby.sides >= 2:
 		_lobby.leave(id)
 	else:
 		_back_to_menu("The other player left the game.")
@@ -3003,11 +3139,22 @@ func net_color(color: int) -> void:
 ## The host's match: its map (`OnlineMatch.payload`), name, team colours and follow camera (for both players).
 @rpc("authority", "call_remote", "reliable")
 func net_begin(info: Dictionary, host_name: String = "", colors: Array = [], camera: String = "", lobby: Dictionary = {}) -> void:
+	if info.has("round") and int(info["round"]) <= _lobby.round_id:
+		return
 	if bool(info.get("team_mode", false)) and (not OnlineMatch.valid_teams(lobby.get("teams", []))
 			or TeamPalette.sanitize(colors, lobby.get("teams", [])) != colors):
 		_back_to_menu("The host sent invalid team colours or team assignments.")
 		return
 	_lobby.match_info = lobby
+	_lobby.match_info["colors"] = colors
+	_lobby.match_info["ceasefire_min"] = int(info.get("ceasefire_min", 0))
+	_lobby.round_id = int(info.get("round", 0))
+	_lobby.sides = int(info.get("players", colors.size()))
+	if _lobby.sides < colors.size():
+		_lobby.sides = colors.size()
+	_lobby.team_mode = bool(info.get("team_mode", false))
+	_lobby.between_rounds = false
+	_lobby.local_slot = int(lobby.get("slot", 1))
 	_peer_name = host_name
 	_host_camera = camera
 	_host_fog = bool(info.get("fog_of_war", false))
@@ -3027,13 +3174,20 @@ func net_begin(info: Dictionary, host_name: String = "", colors: Array = [], cam
 	_stop_radio()
 	if not _start(entry, Game.Mode.CLIENT):
 		return
-	rpc_id(1, "net_client_ready", Progress.player_name(0))
+	_game.ceasefire_sec = 60.0 * int(info.get("ceasefire_min", 0))
+	rpc_id(1, "net_client_ready", Progress.player_name(0), _lobby.round_id)
 
 
 @rpc("any_peer", "call_remote", "reliable")
-func net_client_ready(client_name: String = "") -> void:
+func net_client_ready(client_name: String = "", epoch: int = 0) -> void:
+	if _game == null or epoch != _lobby.round_id:
+		return
 	if not _lobby.match_info.is_empty():
-		_lobby.client_ready(multiplayer.get_remote_sender_id())  # names came with the lobby
+		var id := multiplayer.get_remote_sender_id()
+		if _lobby.guests.has(id) and client_name.strip_edges() != "":
+			_lobby.guests[id]["name"] = client_name.strip_edges().left(16)
+			_game.set_seat_name(_lobby.guests[id]["slot"], client_name)
+		_lobby.client_ready(id, epoch)
 	elif _game:
 		_game.set_seat_name(1, client_name)
 		# Cells destroyed before the client finished loading.

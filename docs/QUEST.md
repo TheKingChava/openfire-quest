@@ -148,8 +148,10 @@ This does not change your online colour selections.
 For four-player online games, choose **Free-for-all** or **2v2** after selecting the lobby size.
 In 2v2 everyone chooses Team A or Team B, two players per team. Each team has one shared colour, distinct from
 the opposing team's; either teammate can choose it, and the opposing colour is greyed out.
-The generator makes two shared home bases rather than four; each teammate uses the shared
-lift when it is clear. They draw from one shared fleet using the map's normal allowance per team, not separate
+The generator makes two shared home bases rather than four, with two distinct lifts per team in the same row,
+four tiles (16 world units) apart so both teammates can deploy safely.
+Each player returns to their own pad to choose another vehicle; their teammate's pad cannot return it, and there is no
+transfer of an active vehicle. They draw from one shared fleet using the map's normal allowance per team, not separate
 or doubled player allowances; each still drives their own deployed vehicle. Teammates share exploration with
 fog enabled, can move their shared flag, and win together
 by bringing the enemy flag to their shared base. Friendly fire is **on**; allied automated defences do not target teammates.
@@ -163,6 +165,11 @@ target your vehicle or flag on ground it has not explored. Your sight range is u
 Its ground vehicles keep to the centre of narrow water crossings and avoid reversing into deep water during stuck recovery.
 Flying a helicopter over surrounding **deep** sea continuously for more than **10 seconds** summons the existing
 submarine and its homing missile, even inside the map boundary. Land, shallow water and inland lakes reset the timer.
+Helicopters whose spinning rotor areas collide at compatible heights both explode and fall through the same
+destruction path as a submarine missile hit. Detection uses the selected artwork's rotor dimensions, bank and pitch,
+and swept motion; different flight heights do not collide merely because they overlap from above.
+Changing rotor attitudes are sampled in eight substeps, so very slight rotating grazing contacts remain approximate.
+The host controls these collisions online, including between teammates.
 The sea is identified from the game's deep-water subsquares connected to the outer map edge; shallow inland rivers
 do not count. Other vehicles retain the existing four-second out-of-bounds submarine rule. Online, the host controls
 the submarine and synchronizes it to guests.
@@ -176,14 +183,24 @@ fleet ends the match but does not count toward map completion.
 On **Online → Host a game**, choose **2**, **3**, or **4** players. Three- and four-player matches have their own
 generated-map setup rather than campaign maps, with selectable island, isthmus, bend and atoll shapes.
 Guests use the same **Join game** code/address or network list, then
-pick a free colour (or choose their team and its shared colour in 2v2); the match starts once all players are ready.
+pick a free colour (or choose their team and its shared colour in 2v2); the first match starts when the lobby is filled
+and the required choices are made.
 The first to bring any enemy flag home wins.
+
+After results choose **Return to lobby** to keep the connections, colours and teams.
+The host chooses the next map, fog and ceasefire settings; every player chooses **Ready**, then the host chooses **Start**.
+Changing the setup clears readiness. Each new round resets vehicles, fleet reservations, results and exploration;
+late messages from the previous round are ignored. Three- and four-player lobbies remain generated-map-only.
+**Hall of Fame** returns to this same lobby. **Leave lobby** disconnects only that player; the host leaving closes
+the lobby for everyone, without host migration. Vacant seats can be filled again over LAN between rounds.
+Internet replacement joins using the original rendezvous code are not supported after the first match starts;
+established internet connections remain available for rematches.
 
 On the mission screen choose **Online**, then Host or Join and use the six-letter code. Each player needs a compatible
 Quest build and their own matching imported PC game maps. Internet rendezvous and relay depend on an external service;
 two physical headsets on separate networks have not yet been verified. LAN is also supported.
 Each player who joins picks their colour (or team colour in 2v2); taken colours are greyed out.
-All headsets must use the same compatible build. The 0.2.2 team protocol cannot join older Quest builds.
+All headsets must use the same compatible build. The 0.2.3 round protocol cannot join older Quest builds.
 
 Select a text field to open the on-screen keyboard. Point at keys and press the right trigger; use **abc** to switch
 from capitals to lowercase. Choose **Done** to close it, then choose **Connect**. The keyboard also works for player

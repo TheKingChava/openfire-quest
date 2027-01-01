@@ -472,7 +472,14 @@ func _refused_until_lit(game: Game, seat: Game.Seat, kind: String) -> int:
 
 func _initialize() -> void:
 	_plans()
+	_team_maps()
 	await _shared_fleet()
+	var previous_art := OriginalArt.in_use()
+	OriginalArt.use(false)
+	await _team_helicopters()
+	if OriginalArt.use(true):
+		await _team_helicopters()
+	OriginalArt.use(previous_art)
 	await _lift_sounds()
 	await _pool_cut()
 	await _lift_deck()
@@ -572,10 +579,46 @@ func _initialize() -> void:
 	_finish()
 
 
+func _team_maps() -> void:
+	var failures: Array[String] = []
+	for seed_value in [1, 5, 13, 26]:
+		for size in MapGenerator.SIZE_NAMES.size():
+			for shape in MapGenerator.SHAPE_NAMES.size():
+				if not MapGenerator.fits(size, shape):
+					continue
+				var g := MapGenerator.make(seed_value, 2, {"players": 4, "teams": true, "size": size, "shape": shape})
+				if g == null:
+					failures.append("%d/%d/%d: no map" % [seed_value, size, shape])
+					continue
+				var w := MapWorld.new()
+				w.load_rfm(g.map)
+				for team in 2:
+					var pads: Array = w.bunkers[team]
+					if pads.size() != 2 or absi(pads[0].x - pads[1].x) != 4 or pads[0].y != pads[1].y:
+						failures.append("%d/%d/%d team %d: pads %s" % [seed_value, size, shape, team, pads])
+						continue
+					var reach := g._reachable_from(pads[0])
+					if reach[pads[1].y * RfmMap.COLS + pads[1].x] < 0:
+						failures.append("%d/%d/%d team %d: disconnected pads" % [seed_value, size, shape, team])
+					for cell: Vector2i in pads:
+						var home_cell := cell if team == 0 else MapGenerator._mirror(cell)
+						if not g._bases[0].rect().has_point(home_cell):
+							failures.append("%d/%d/%d team %d: outside shared base" % [seed_value, size, shape, team])
+						var pos := w.cell_center(cell.x, cell.y)
+						for kind: String in Vehicle.FOOTPRINT:
+							var fp: Array = Vehicle.FOOTPRINT[kind]
+							for angle in 8:
+								if w.water_level(pos.x, pos.y) != 0 or w.rect_blocked(pos.x, pos.y, angle * PI / 4.0, fp[0], fp[1], fp[2], kind, team, false):
+									failures.append("%d/%d/%d team %d: blocked %s at %s" % [seed_value, size, shape, team, kind, cell])
+									break
+	_check(failures.is_empty(), "2v2 maps: adjacent dry, clear, connected pads within each shared base (%s)" % [failures.slice(0, 8)])
+
+
 func _shared_fleet() -> void:
 	var arena: Dictionary = _arena()
 	arena["team_mode"] = true
-	var map: RfmMap = arena["rfm"]
+	var map := MapGenerator.generate(13, 2, {"players": 4, "teams": true})
+	arena["rfm"] = map
 	map.jeep_lives = 1
 	map.tank_lives = 1
 	map.helicopter_lives = 0
@@ -592,23 +635,58 @@ func _shared_fleet() -> void:
 	_check(a.lives == mate.lives and a.lives["jeep"] == 1 and enemy.lives["jeep"] == 1,
 		"2v2 fleet: one ordinary fleet per team")
 	game._begin_launch(a, "jeep")
-	game._begin_launch(mate, "tank")
-	_check(a.fleet_reserved and a.lives["jeep"] == 0 and mate.lives["jeep"] == 0 and mate.state == Game.State.POOL,
-		"2v2 fleet: launch reserves stock and locks the shared lift")
-	game.deploy(a, "jeep")
-	a.vehicle.x += 20.0
 	game._begin_launch(mate, "jeep")
-	_check(mate.state == Game.State.POOL and mate.vehicle == null, "2v2 fleet: an allocated vehicle cannot be deployed twice")
+	_check(mate.state == Game.State.POOL and not mate.fleet_reserved,
+		"2v2 fleet: the same shared vehicle cannot be reserved twice")
 	game._begin_launch(mate, "tank")
-	a.vehicle.x = a.pad.x
+	_check(a.pad.distance_to(mate.pad) == MapWorld.TILE * 4 and a.fleet_reserved and mate.fleet_reserved
+		and a.lives["jeep"] == 0 and mate.lives["tank"] == 0 and mate.state == Game.State.LAUNCHING,
+		"2v2 fleet: adjacent lifts simultaneously reserve distinct shared stock")
+	game.deploy(a, "jeep")
+	a.vehicle.x = mate.pad.x
+	a.vehicle.z = mate.pad.y
 	game.deploy(mate, "tank")
 	_check(mate.state == Game.State.POOL and mate.lives["tank"] == 1 and not mate.fleet_reserved,
-		"2v2 fleet: a blocked launch refunds its reservation")
-	a.vehicle.x += 20.0
+		"2v2 fleet: a newly occupied pad refunds its pending reservation")
+	a.vehicle.x = a.pad.x
+	a.vehicle.z = a.pad.y
 	game._begin_launch(mate, "tank")
 	game.deploy(mate, "tank")
-	_check(a.vehicle.team == 0 and mate.vehicle.team == 2 and a.lives["tank"] == 0,
-		"2v2 fleet: both drive distinct seats from shared stock")
+	_check(a.vehicle.team == 0 and mate.vehicle.team == 2 and a.lives["tank"] == 0
+		and Vector2(a.vehicle.x, a.vehicle.z).distance_to(Vector2(mate.vehicle.x, mate.vehicle.z)) > a.vehicle.radius + mate.vehicle.radius
+		and not a.vehicle._footprint_blocked(a.vehicle.x, a.vehicle.z, "jeep", false)
+		and not mate.vehicle._footprint_blocked(mate.vehicle.x, mate.vehicle.z, "tank", false),
+		"2v2 fleet: both deploy without overlap or terrain collision")
+	_check(not game._shared_pad_busy(a) and not game._shared_pad_busy(mate),
+		"2v2 fleet: a vehicle on its own lift does not block the adjacent lift")
+	a.vehicle.others = [mate.vehicle]
+	mate.vehicle.others = [a.vehicle]
+	var closest := INF
+	for tick in 130:
+		a.vehicle.tick(1.0 / 60.0, {})
+		mate.vehicle.tick(1.0 / 60.0, {})
+		closest = minf(closest, Vector2(a.vehicle.x, a.vehicle.z).distance_to(Vector2(mate.vehicle.x, mate.vehicle.z)))
+	_check(closest > a.vehicle.radius + mate.vehicle.radius and Vector2(mate.vehicle.x, mate.vehicle.z).distance_to(mate.pad) > 0.1,
+		"2v2 fleet: tank rolls off beside the waiting jeep without colliding")
+	a.vehicle.x = a.pad.x
+	a.vehicle.z = a.pad.y
+	mate.vehicle.x = mate.pad.x
+	mate.vehicle.z = mate.pad.y
+	mate.vehicle.x = a.pad.x
+	mate.vehicle.z = a.pad.y
+	_check(game._shared_pad_busy(a), "2v2 fleet: a teammate occupying your pad blocks its lift")
+	mate.vehicle.x = mate.pad.x
+	mate.vehicle.z = mate.pad.y
+	a.vehicle.rising = 0.0
+	a.vehicle.leaving = 0
+	a.vehicle.x = mate.pad.x
+	a.vehicle.z = mate.pad.y
+	mate.vehicle.x += 20.0
+	_check(not game._can_go_down(a), "2v2 fleet: a teammate's pad cannot return your vehicle")
+	a.vehicle.x = a.pad.x
+	a.vehicle.z = a.pad.y
+	_check(game._can_go_down(a), "2v2 fleet: your own pad still returns your vehicle")
+	mate.vehicle.x = mate.pad.x
 	var snap := bytes_to_var(var_to_bytes(game._snapshot())) as Dictionary
 	_check(snap["seats"][0]["l"] == snap["seats"][2]["l"] and snap["seats"][2]["fr"],
 		"2v2 fleet: snapshot serializes shared stock and reservations")
@@ -642,8 +720,13 @@ func _shared_fleet() -> void:
 	var dropped := Game.new()
 	dropped.player_teams = [0, 0, 1, 1]
 	root.add_child(dropped)
-	_check(dropped.start(arena, Game.Mode.HOST), "2v2 fleet: adjacent teams start")
+	var remapped := arena.duplicate()
+	remapped["rfm"] = OnlineMatch.shared_map(map, dropped.player_teams)
+	_check(dropped.start(remapped, Game.Mode.HOST), "2v2 fleet: adjacent teams start")
 	dropped.set_physics_process(false)
+	_check(dropped.seats[0].pad.distance_to(dropped.seats[1].pad) == MapWorld.TILE * 4
+		and dropped.seats[2].pad.distance_to(dropped.seats[3].pad) == MapWorld.TILE * 4,
+		"2v2 fleet: both team assignments receive their two pads")
 	dropped.deploy(dropped.seats[0], "jeep")
 	dropped.drop_player(0)
 	_check(dropped.seats[1].lives["tank"] == 1 and dropped.result < 0,
@@ -651,4 +734,43 @@ func _shared_fleet() -> void:
 	dropped.drop_player(1)
 	_check(dropped.result == 2, "2v2 fleet: both teammates disconnecting loses even with stock left")
 	dropped.queue_free()
+	await process_frame
+
+
+func _team_helicopters() -> void:
+	var label := "Original" if OriginalArt.in_use() else "Open Fire"
+	var arena := _arena()
+	var map := MapGenerator.generate(13, 2, {"players": 4, "teams": true})
+	map.helicopter_lives = 2
+	arena["rfm"] = map
+	arena["team_mode"] = true
+	var game := Game.new()
+	game.player_teams = [0, 1, 0, 1]
+	root.add_child(game)
+	_check(game.start(arena, Game.Mode.HOST), "2v2 helicopters: host starts")
+	game.set_physics_process(false)
+	var a: Game.Seat = game.seats[0]
+	var b: Game.Seat = game.seats[2]
+	game.deploy(a, "helicopter")
+	game.deploy(b, "helicopter")
+	var left := a.vehicle if a.pad.x < b.pad.x else b.vehicle
+	var right := b.vehicle if left == a.vehicle else a.vehicle
+	left._heli_climb_dir = 1.0
+	right._heli_climb_dir = -1.0
+	var worst_drift := Vehicle.HELI_CLIMB_DRIFT_X * Vehicle.HELI_CRUISE_ALTITUDE / Vehicle.HELI_CLIMB_SPEED
+	var need := left._rotor_radius + right._rotor_radius + left._rotor_offset.length() + right._rotor_offset.length() + worst_drift
+	_check(left._rotor_radius > 0.0 and right.x - left.x > need,
+		"2v2 helicopters (%s): measured rotors, hub turns and asynchronous climb drift fit between pads" % label)
+	for tick in 90:
+		left.tick(1.0 / 60.0, {})
+	var gap := INF
+	for tick in 600:
+		left.tick(1.0 / 60.0, {})
+		right.tick(1.0 / 60.0, {})
+		var l := left.rotor_collision_state()
+		var r := right.rotor_collision_state()
+		if not l.is_empty() and not r.is_empty():
+			gap = minf(gap, (l["center"] as Vector2).distance_to(r["center"]) - l["radius"] - r["radius"])
+	_check(gap < INF and gap > 0.0, "2v2 helicopters (%s): staggered takeoffs keep spinning rotors clear (%.2f wu)" % [label, gap])
+	game.queue_free()
 	await process_frame

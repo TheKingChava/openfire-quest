@@ -14,7 +14,7 @@ class_name OnlineMatch
 extends RefCounted
 
 const GAME := "openfire"
-const QUEST_PROTOCOL := 4
+const QUEST_PROTOCOL := 5
 
 
 static func valid_teams(teams: Array) -> bool:
