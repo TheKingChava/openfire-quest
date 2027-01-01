@@ -115,12 +115,10 @@ Controller models: [WebXR Input Profiles](../assets/quest_controls_license.txt),
    graphics. The player's chosen team colour applies to their units. In **Configure → Screen**, turn on
    **Keep vehicle centered** to have the tabletop slide so your vehicle stays in the middle (it never turns or resizes
    the map). It follows only in tabletop view; after death it centers on your spawn until the next vehicle drives out.
-   **3D resolution** adjusts the actual headset eye buffers from **50%** to **200%**; **100%** preserves the existing
-   resolution for your selected graphics mode. Changes apply immediately and are saved. At 200% each dimension doubles,
-   so four times as many pixels are rendered: expect more GPU load and memory use. Lower it if performance suffers.
-   Switching resolution refreshes the XR render buffers; the settings report the requested eye render size or an
-   allocation mismatch, which restores the last confirmed setting. The swapchain may remain larger after reducing
-   resolution; that is normal, with only the requested region rendered.
+   Headset resolution is fixed at **110% on Quest 3** and **80% on Quest 2**. Both graphics modes use the same
+   pre-option Quest default baseline (1.30× the runtime recommendation), so switching graphics never changes the eye
+   resolution. Experimental resolution choices are removed and their saved values are ignored; other settings stay intact.
+   The live mono/stereo buffer-reset path is removed. Other headsets retain the common 100% baseline.
    Headset frame timing is synchronized by the OpenXR compositor, so Quest settings have no VSync option.
    Startup shader warm-up now renders in an isolated offscreen world, never in front of your eyes;
    stereo-specific pipelines may still compile when first used on the headset.
@@ -129,6 +127,13 @@ Controller models: [WebXR Input Profiles](../assets/quest_controls_license.txt),
 online matches (online, the host's choice applies to everyone). With it off, everyone sees the whole map, including the
 computer. When on, each player always sees their full base and game objects in their own colour.
 Ground and roads between your base's coloured structures are revealed too; enemy structures remain concealed.
+Open Fire water and the sea floor obey the same exploration mask as its ground and objects.
+Its fine ground/water grain is mip-filtered to avoid flickering when many texture samples fall inside a headset pixel.
+Hallelujah/flag discovery and flag retrieval music play louder than the quieter tabletop vehicle music;
+music mute and device volume are still respected, and a master peak limiter prevents clipping when cues mix with effects.
+The death skull follows the selected graphics: the imported PC skull animation in Original, and the 3D skull in Open Fire,
+including after switching modes. The original artwork is read from your imported game files, not included in the APK.
+**Configure → Info** explains the implemented vehicles, items and enemies in a scrollable guide.
 
 To play against the computer, choose **Switch to vs computer** on the mission screen, select its skill and a two-player
 map, choose your colour in the map options, then choose **Start**.

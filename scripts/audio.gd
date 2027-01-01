@@ -67,6 +67,16 @@ func _init() -> void:
 		_pairs.append(pair)
 
 
+static func _ensure_peak_limit() -> void:
+	for i in AudioServer.get_bus_effect_count(0):
+		var effect := AudioServer.get_bus_effect(0, i)
+		if effect is AudioEffectHardLimiter or effect is AudioEffectLimiter:
+			return
+	var limiter := AudioEffectHardLimiter.new()
+	limiter.ceiling_db = -0.3
+	AudioServer.add_bus_effect(0, limiter)
+
+
 func _dir() -> String:
 	return GamePaths.sound_dir()
 
@@ -422,6 +432,8 @@ func _play(key: String, from: float) -> void:
 		return
 	var s := _music_stream(key)
 	if s:
+		_ensure_peak_limit()
+		_music.volume_db = -8.0 if tabletop and key in ["discovery", "flag"] else (-18.0 if tabletop else -10.0)
 		_music.stream = s
 		_music.play(from if from < s.get_length() else 0.0)
 

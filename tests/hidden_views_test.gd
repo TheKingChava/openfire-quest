@@ -10,6 +10,8 @@ const DRAWING := [SubViewport.UPDATE_WHEN_PARENT_VISIBLE, SubViewport.UPDATE_ALW
 func _initialize() -> void:
 	verbose = false
 	TileDb.ensure_loaded()
+	OriginalArt.forced = OriginalArt.OPEN_FIRE
+	OriginalArt.use(false)
 	await _match("Open Fire's graphics")
 	if OriginalArt.available():
 		OriginalArt.forced = OriginalArt.ORIGINAL
@@ -48,16 +50,46 @@ func _match(look: String) -> void:
 	seat.vehicle.take_damage(9999.0, true)
 	var skull := 0
 	var wrong := 0
+	var switched := false
 	for i in 60 * 15:
 		await physics_frame
 		skull += int(view.death.visible)
-		wrong += int(view.death.visible != _drawn(view.death._viewport))
+		wrong += int((view.death.visible and not OriginalArt.in_use()) != _drawn(view.death._viewport))
+		if view.death.visible and not switched:
+			switched = true
+			_skull_style(view.death, look)
+			var before := OriginalArt.forced
+			if OriginalArt.available():
+				OriginalArt.forced = OriginalArt.OPEN_FIRE if OriginalArt.in_use() else OriginalArt.ORIGINAL
+				OriginalArt.use(OriginalArt.forced == OriginalArt.ORIGINAL)
+				game.relook()
+				view.death._process(0.0)
+				_skull_style(view.death, "switching during death")
+				OriginalArt.forced = before
+				OriginalArt.use(before == OriginalArt.ORIGINAL)
+				game.relook()
+				view.death._process(0.0)
+				_skull_style(view.death, "switching back during death")
 		if skull and view.pool.visible:
 			break
 	_check(skull > 60 and wrong == 0, "%s: the skull screen is drawn while it shows (%d ticks) and only then (%d wrong)" % [look, skull, wrong])
 	_views(game, "%s, back in the pool" % look)
 	game.queue_free()
 	await process_frame
+
+
+func _skull_style(death: DeathOverlay, when: String) -> void:
+	_check(death._original_view.visible == OriginalArt.in_use() and death._skull_view.visible != OriginalArt.in_use(),
+		"%s: only the selected graphics mode's skull is shown" % when)
+	if OriginalArt.in_use():
+		_check(death._original_frames.size() == 7 and death._original_view.texture in death._original_frames,
+			"%s: the original skull uses its imported animation" % when)
+		_check(death._original_frames[0].get_image().get_data() == OriginalArt.picture(2133).get_data(),
+			"%s: brown's enemy uses the authentic green PC skull artwork" % when)
+		_check(not _drawn(death._viewport), "%s: the original skull does not render Open Fire's 3D viewport" % when)
+	else:
+		_check(_drawn(death._viewport) and death._original_frames.is_empty(),
+			"%s: Open Fire draws its 3D skull without stale original artwork" % when)
 
 
 func _drawn(v: SubViewport) -> bool:

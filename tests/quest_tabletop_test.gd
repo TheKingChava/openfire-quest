@@ -255,16 +255,16 @@ func _test_resolution_selection() -> void:
 	main.set("_quest_tabletop", probe)
 	OriginalArt.forced = OriginalArt.ORIGINAL
 	main.call("_relook")
-	_check(not probe.original, "missing Original art keeps the Open Fire eye resolution")
+	_check(not probe.original, "missing Original art uses Open Fire graphics")
 	GamePaths.data_override = media
 	GamePaths.refresh()
 	main.call("_relook")
-	_check(probe.original, "selecting available Original art raises the menu eye resolution")
+	_check(probe.original, "available Original art can be selected")
 	main.call("_use_look")
-	_check(probe.original and OriginalArt.in_use(), "starting with Original art keeps its eye resolution")
+	_check(probe.original and OriginalArt.in_use(), "starting with Original art applies its graphics")
 	OriginalArt.forced = OriginalArt.OPEN_FIRE
 	main.call("_use_look")
-	_check(not probe.original and not OriginalArt.in_use(), "switching to Open Fire restores its eye resolution")
+	_check(not probe.original and not OriginalArt.in_use(), "switching to Open Fire applies its graphics")
 	main.get("_ui").free()
 	main.free()
 	probe.free()

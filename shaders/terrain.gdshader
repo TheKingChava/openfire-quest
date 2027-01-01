@@ -7,7 +7,7 @@ render_mode cull_back, specular_disabled;
 
 uniform float gain = 0.8;
 uniform float speckle = 0.22;
-uniform sampler2D grain : filter_nearest, repeat_enable;
+uniform sampler2D grain : filter_linear_mipmap_anisotropic, repeat_enable;
 
 global uniform mat4 tabletop_inverse;
 

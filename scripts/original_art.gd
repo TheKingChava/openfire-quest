@@ -54,6 +54,8 @@ const FLAG_CLOTH := 105
 ## The motor pool's pictures of the vehicles (`OriginalPool`) have two more greens, which other things on the battlefield
 ## use as well.
 const POOL_RAMP: Array[int] = [90, 176, 178, 180, 181, 182, 183]
+const SKULL_CEL := 2126
+const SKULL_FRAMES := 7
 
 ## `sub_402B80`: a house or factory shows other pictures from cell to cell, by the cell's die (`MapWorld.cell_die`): one
 ## of three roofs (face 4), a door on its front and windows on its other walls (faces 1–3: west, east and south), and a
@@ -389,6 +391,20 @@ static func team_look(team: int) -> Vector2i:
 ## `cel` in its own colours.
 static func picture(cel: int) -> Image:
 	return _painted(cel, _palette)
+
+
+## Seven brown skull frames, then seven green ones, from the imported PC artwork.
+static func skull_picture(frame: int, team: int) -> Image:
+	var look := team_look(team)
+	var cel := SKULL_CEL + look.x * SKULL_FRAMES + frame
+	if not _rects.has(cel):
+		push_error("The imported PC artwork is missing death skull frame %d." % cel)
+		return null
+	var colours := _palette.duplicate()
+	if look.y > 0:
+		for i in GREEN_RAMP:
+			colours[i] = _shade(TeamPalette.body(team), i, GREEN_BODY)
+	return _painted(cel, colours)
 
 
 ## `cel`, a team's brown picture with the green one next, as `team`'s vehicle in the motor pool.

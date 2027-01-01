@@ -3,6 +3,7 @@
 // surf, no white line) and the ground's fine grain (`terrain.gdshader`).
 shader_type spatial;
 render_mode blend_mix, cull_back, depth_draw_opaque, specular_schlick_ggx;
+#include "res://shaders/exploration.gdshaderinc"
 
 uniform vec4 shallow_color : source_color = vec4(0.24, 0.56, 0.63, 0.6);
 uniform vec4 deep_color : source_color = vec4(0.13, 0.4, 0.46, 0.9);
@@ -11,7 +12,7 @@ uniform float wave_height = 0.09;
 uniform float depth_range = 1.6;
 uniform float foam_width = 0.25;
 uniform float speckle = 0.16;
-uniform sampler2D grain : filter_nearest, repeat_enable;
+uniform sampler2D grain : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D depth_tex : hint_depth_texture, filter_nearest;
 // Bunker lift shafts cut through the sea level: world (min x, min z, max x, max z) of each opening.
 uniform vec4 holes[8];
@@ -43,6 +44,9 @@ float floor_z(vec2 uv, mat4 inv_proj) {
 }
 
 void fragment() {
+	if (unexplored(world_pos)) {
+		discard;
+	}
 	for (int i = 0; i < hole_count; i++) {
 		vec4 r = holes[i];
 		if (world_pos.x > r.x && world_pos.x < r.z && world_pos.z > r.y && world_pos.z < r.w) {

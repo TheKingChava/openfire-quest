@@ -1,7 +1,28 @@
 extends "res://tests/test_base.gd"
 
 
+class CueAudio extends Audio:
+	var tone := AudioStreamWAV.new()
+
+	func _init() -> void:
+		super()
+		tone.format = AudioStreamWAV.FORMAT_16_BITS
+		tone.mix_rate = 22050
+		tone.loop_mode = AudioStreamWAV.LOOP_FORWARD
+		tone.loop_end = 4096
+		var data := PackedByteArray()
+		data.resize(8192)
+		for i in 4096:
+			data.encode_s16(i * 2, 32767)
+		tone.data = data
+
+	func _music_stream(_key: String) -> AudioStream:
+		return tone
+
+
 func _initialize() -> void:
+	await process_frame
+	await _test_flag_music()
 	TileDb.ensure_loaded()
 	OriginalArt.use(false)
 	var arena := RfmMap.blank()
@@ -24,6 +45,58 @@ func _initialize() -> void:
 	game.queue_free()
 	await process_frame
 	_finish()
+
+
+func _test_flag_music() -> void:
+	var was_tabletop := Audio.tabletop
+	var was_music: bool = Progress.setting("music", true)
+	var volume := AudioServer.get_bus_volume_db(0)
+	var muted := AudioServer.is_bus_mute(0)
+	Audio.tabletop = true
+	var audio := CueAudio.new()
+	root.add_child(audio)
+	audio._audible = true
+	audio.music_on = true
+	audio.music("tank")
+	_check(is_equal_approx(audio._music.volume_db, -18.0), "ordinary tabletop music keeps its original level")
+	audio.once("discovery")
+	_check(is_equal_approx(audio._music.volume_db, -8.0), "Hallelujah discovery is louder without raising other music")
+	audio.music("flag")
+	audio._on_music_finished()
+	_check(is_equal_approx(audio._music.volume_db, -8.0), "retrieving the flag uses the same clearer cue level")
+	audio.music("tank")
+	_check(is_equal_approx(audio._music.volume_db, -18.0), "returning to vehicle music restores the original level")
+	_check(is_equal_approx(AudioServer.get_bus_volume_db(0), volume) and AudioServer.is_bus_mute(0) == muted,
+		"cue gain does not change the user's master volume or mute")
+	var effects := AudioServer.get_bus_effect_count(0)
+	var another := CueAudio.new()
+	root.add_child(another)
+	another._audible = true
+	another.music_on = true
+	another.music("tank")
+	_check(AudioServer.get_bus_effect_count(0) == effects, "new matches do not stack peak limiters")
+	another._music.stop()
+	another.free()
+	AudioServer.set_bus_volume_db(0, 0.0)
+	AudioServer.set_bus_mute(0, false)
+	audio.music("flag")
+	var other := AudioStreamPlayer.new()
+	root.add_child(other)
+	other.stream = audio.tone
+	other.play()
+	OS.delay_msec(150)
+	var peak := AudioServer.get_bus_peak_volume_left_db(0, 0)
+	_check(peak > -80.0 and peak <= -0.25, "flag music mixed with another full-scale sound remains below clipping: %s dB" % peak)
+	other.stop()
+	other.free()
+	audio.toggle_music()
+	_check(not audio.music_on and not audio._music.playing, "muting music stops the louder flag cue")
+	audio.free()
+	AudioServer.set_bus_volume_db(0, volume)
+	AudioServer.set_bus_mute(0, muted)
+	Audio.tabletop = was_tabletop
+	Progress.set_setting("music", was_music)
+	await Audio.let_go(self)
 
 
 func _test_edge_audio(game: Game) -> void:

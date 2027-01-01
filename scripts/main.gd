@@ -1957,10 +1957,11 @@ func _detach_editor() -> void:
 		_editor.get_parent().remove_child(_editor)
 
 
-## Configure (the original's "Return Fire Configuration"): Controls, Screen and Sound tabs (Debug in a debug build),
-## the chosen one in a bunker screen. The same screen opens in the launcher's CONFIGURE window (Close there).
+## Configure (the original's "Return Fire Configuration"): Controls, Screen and Sound tabs (Info in the headset, Debug in
+## a debug build), the chosen one in a bunker screen. The same screen opens in the launcher's CONFIGURE window (Close there).
 const SETTINGS_SECTIONS := [["controls", "Controls"], ["screen", "Screen"], ["sound", "Sound"], ["startup", "Startup"]]
 var _settings_section := "controls"
+const InfoGuide := preload("res://scripts/info_guide.gd")
 
 
 func _show_settings(section: String = "") -> void:
@@ -1968,6 +1969,8 @@ func _show_settings(section: String = "") -> void:
 		_settings_section = section
 	_capture = {}
 	var sections := SETTINGS_SECTIONS.duplicate()
+	if _quest_tabletop:
+		sections.append(["info", "Info"])
 	if OS.is_debug_build():
 		sections.append(["debug", "Debug"])
 	var keys: Array = sections.map(func(s: Array) -> String: return s[0])
@@ -2015,6 +2018,9 @@ func _show_settings(section: String = "") -> void:
 		"screen":
 			_build_display(v)
 			bar.set_hint("Screen" if _quest_tabletop else "Screen · F11 or Alt+Enter toggles fullscreen at any time")
+		"info":
+			InfoGuide.build(v)
+			bar.set_hint("Info · scroll for vehicles, enemies and items")
 		"startup":
 			_build_startup(v)
 			bar.set_hint("Startup · Open Fire %s" % _display_version())
@@ -2159,39 +2165,17 @@ func _build_display(v: VBoxContainer) -> void:
 	var root := get_tree().root
 	if not _quest_tabletop:  # the headset has no window to set
 		_build_window_settings(v, root)
-	var nearest := 0
-	var resolution_scales: Array = QuestTabletop.RESOLUTION_SCALES if _quest_tabletop else Display.SCALES
-	var resolution := QuestTabletop.resolution_scale() if _quest_tabletop else Display.render_scale()
-	for i in resolution_scales.size():
-		if absf(resolution_scales[i] - resolution) < absf(resolution_scales[nearest] - resolution):
-			nearest = i
-	_setting(v, "3D resolution", MenuParts.chips(resolution_scales.map(func(f: float) -> String: return "%d%%" % roundi(f * 100.0)), nearest,
-		func(i: int) -> void:
-			if _quest_tabletop:
-				_quest_tabletop.set_resolution_scale(resolution_scales[i])
-			else:
-				Display.set_render_scale(resolution_scales[i], root),
-		16, "scale"),
-		"Headset eye resolution: 100% is standard. 200% doubles width and height (4× pixels); higher settings need more GPU time and memory."
-		if _quest_tabletop else "Below 100% draws the battlefield smaller and stretches it: for slower machines.")
+	if not _quest_tabletop:
+		var nearest := 0
+		for i in Display.SCALES.size():
+			if absf(Display.SCALES[i] - Display.render_scale()) < absf(Display.SCALES[nearest] - Display.render_scale()):
+				nearest = i
+		_setting(v, "3D resolution", MenuParts.chips(Display.SCALES.map(func(f: float) -> String: return "%d%%" % roundi(f * 100.0)), nearest,
+			func(i: int) -> void: Display.set_render_scale(Display.SCALES[i], root), 16, "scale"),
+			"Below 100% draws the battlefield smaller and stretches it: for slower machines.")
 	_setting(v, "Shadows", MenuParts.chips(Display.SHADOWS.map(func(s: String) -> String: return Display.SHADOW_NAMES[s]),
 		Display.SHADOWS.find(Display.shadows()), func(i: int) -> void: Display.set_shadows(Display.SHADOWS[i], root), 16, "shadows"),
 		"Medium and Low draw them more simply, Low without the shade in corners: for slower machines.")
-	if _quest_tabletop:
-		var resolution_status := Kit.text(_quest_tabletop.resolution_status if _quest_tabletop.resolution_status != ""
-			else "Resolution changes refresh the headset render buffers.", 14,
-			UiTheme.DANGER if _quest_tabletop.resolution_failed else Kit.TEXT_DIM)
-		v.add_child(resolution_status)
-		var show_resolution_status := func(message: String, failed: bool) -> void:
-			if is_instance_valid(resolution_status):
-				resolution_status.text = message
-				resolution_status.add_theme_color_override("font_color", UiTheme.DANGER if failed else Kit.TEXT_DIM)
-				if failed:
-					_show_settings.call_deferred("screen")
-		_quest_tabletop.resolution_checked.connect(show_resolution_status)
-		resolution_status.tree_exiting.connect(func() -> void:
-			if is_instance_valid(_quest_tabletop) and _quest_tabletop.resolution_checked.is_connected(show_resolution_status):
-				_quest_tabletop.resolution_checked.disconnect(show_resolution_status), CONNECT_ONE_SHOT)
 	if not _quest_tabletop:
 		_setting(v, "Vertical sync", _on_off(Display.vsync(), func(on: bool) -> void: Display.set_vsync(on, root), "vsync"))
 	if _quest_tabletop:

@@ -114,6 +114,8 @@ func _initialize() -> void:
 		OriginalArt.use(false)
 		fog._cull_geometry()
 		_check(newcomer.layers == 0, "switching back to Open Fire conceals unexplored objects")
+	if DisplayServer.get_name() != "headless":
+		await _check_surface_pixels(fog)
 	fog.free()
 	_check(newcomer.layers == 1, "removing fog restores object render layers")
 	game.hazards._engine.free()
@@ -121,6 +123,118 @@ func _initialize() -> void:
 		node.free()
 	game.free()
 	_finish()
+
+
+func _check_surface_pixels(fog: FogOfWar) -> void:
+	var viewport := SubViewport.new()
+	viewport.size = Vector2i(128, 128)
+	viewport.own_world_3d = true
+	viewport.msaa_3d = Viewport.MSAA_2X
+	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	root.add_child(viewport)
+	var environment := WorldEnvironment.new()
+	environment.environment = Environment.new()
+	environment.environment.background_mode = Environment.BG_COLOR
+	environment.environment.background_color = Color.MAGENTA
+	environment.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	environment.environment.ambient_light_color = Color.WHITE
+	environment.environment.ambient_light_energy = 1.0
+	viewport.add_child(environment)
+	var camera := Camera3D.new()
+	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+	camera.size = 6.0
+	viewport.add_child(camera)
+	camera.position = Vector3(0, 4, 2)
+	camera.look_at(Vector3.ZERO)
+	var surface := MeshInstance3D.new()
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(4, 4)
+	surface.mesh = plane
+	viewport.add_child(surface)
+	var opaque := Image.create(1, 1, false, Image.FORMAT_RGBA8)
+	opaque.fill(Color.WHITE)
+	var transparent := Image.create(1, 1, false, Image.FORMAT_RGBA8)
+	transparent.fill(Color.TRANSPARENT)
+	var hidden_mask := ImageTexture.create_from_image(opaque)
+	var revealed_mask := ImageTexture.create_from_image(transparent)
+	for shader: Shader in [preload("res://shaders/terrain.gdshader"), preload("res://shaders/quest_model.gdshader"),
+			preload("res://shaders/sea_floor.gdshader"), preload("res://shaders/water.gdshader")]:
+		var material := ShaderMaterial.new()
+		material.shader = shader
+		if shader.resource_path in ["res://shaders/terrain.gdshader", "res://shaders/water.gdshader"]:
+			material.set_shader_parameter("grain", TerrainView.grain())
+		if shader.resource_path == "res://shaders/water.gdshader":
+			material.set_shader_parameter("solid", true)
+		plane.material = material
+		RenderingServer.global_shader_parameter_set("exploration_enabled", true)
+		RenderingServer.global_shader_parameter_set("exploration_mask", hidden_mask)
+		var hidden := await _surface_pixels(viewport)
+		RenderingServer.global_shader_parameter_set("exploration_mask", revealed_mask)
+		var revealed := await _surface_pixels(viewport)
+		RenderingServer.global_shader_parameter_set("exploration_mask", hidden_mask)
+		RenderingServer.global_shader_parameter_set("exploration_enabled", false)
+		var no_fog := await _surface_pixels(viewport)
+		print("%s pixels hidden/revealed/fog-off: %d/%d/%d" % [shader.resource_path, hidden, revealed, no_fog])
+		_check(hidden == 0 and revealed > 100 and no_fog > 100,
+			"Open Fire %s obeys fog masking and remains visible with fog off" % shader.resource_path.get_file())
+	await _check_grain_pixels(viewport, camera, plane)
+	RenderingServer.global_shader_parameter_set("exploration_enabled", true)
+	RenderingServer.global_shader_parameter_set("exploration_mask", fog.mask_texture)
+	viewport.free()
+
+
+func _surface_pixels(viewport: SubViewport) -> int:
+	for frame in 3:
+		await process_frame
+		await RenderingServer.frame_post_draw
+	var image := viewport.get_texture().get_image()
+	_check(image != null and not image.is_empty(), "surface test reads actual rendered pixels")
+	if image == null or image.is_empty():
+		return -1
+	var count := 0
+	for row in image.get_height():
+		for col in image.get_width():
+			var pixel := image.get_pixel(col, row)
+			if pixel.r < 0.95 or pixel.g > 0.05 or pixel.b < 0.95:
+				count += 1
+	return count
+
+
+func _check_grain_pixels(viewport: SubViewport, camera: Camera3D, plane: PlaneMesh) -> void:
+	plane.size = Vector2(64, 64)
+	camera.size = 96.0
+	camera.position = Vector3(0, 60, 30)
+	camera.look_at(Vector3.ZERO)
+	var plain := TerrainView.grain().get_image()
+	plain.clear_mipmaps()
+	var mipmapped := plain.duplicate() as Image
+	if mipmapped.generate_mipmaps() != OK:
+		_check(false, "grain mipmaps can be built for the rendering comparison")
+		return
+	var material := ShaderMaterial.new()
+	material.shader = preload("res://shaders/terrain.gdshader")
+	plane.material = material
+	var variances: Array[float] = []
+	for image: Image in [plain, mipmapped]:
+		material.set_shader_parameter("grain", ImageTexture.create_from_image(image))
+		for frame in 3:
+			await process_frame
+			await RenderingServer.frame_post_draw
+		var rendered := viewport.get_texture().get_image()
+		_check(rendered != null and not rendered.is_empty(), "grain comparison reads rendered pixels")
+		if rendered == null or rendered.is_empty():
+			return
+		var sum := 0.0
+		var squared := 0.0
+		for y in range(48, 80):
+			for x in range(48, 80):
+				var value := rendered.get_pixel(x, y).r
+				sum += value
+				squared += value * value
+		variances.append(squared / 1024.0 - pow(sum / 1024.0, 2.0))
+	print("Minified terrain variance unmipped/mipmapped: ", variances)
+	_check(variances[0] > 0.00001 and variances[1] < variances[0] * 0.5,
+		"mip-filtered Open Fire grain reduces minification noise without lowering eye resolution")
 
 
 func _check_flags(game: Game, fog: FogOfWar, original: bool) -> void:

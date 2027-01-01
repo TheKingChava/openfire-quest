@@ -15,8 +15,7 @@ func _initialize() -> void:
 	Progress._data["settings"].erase("ceasefire_min")
 	var saved_fog: Variant = Progress.setting("fog_of_war", false)
 	Progress._data["settings"].erase("fog_of_war")
-	var saved_resolution: Variant = Progress.setting(QuestTabletop.RESOLUTION_SETTING, 1.0)
-	Progress._data["settings"].erase(QuestTabletop.RESOLUTION_SETTING)
+	var saved_resolution: Variant = Progress.setting("quest_render_scale", 1.0)
 	var saved_local_colour: Variant = Progress.setting(TeamPalette.LOCAL_SETTING, 0)
 	var saved_online_colours := TeamPalette.saved()
 	Progress._data["settings"].erase(TeamPalette.LOCAL_SETTING)
@@ -259,22 +258,25 @@ func _initialize() -> void:
 	_check(_find(main, func(n: Node) -> bool:
 		return n is Chip and str(n.get_meta("focus_key", "")).begins_with("vsync:")) == null,
 		"Quest settings do not offer VSync")
-	_check(is_equal_approx(QuestTabletop.resolution_scale(), 1.0)
-		and is_equal_approx(controls.eye_resolution_multiplier(false), QuestTabletop.EYE_RESOLUTION),
-		"standard Quest resolution preserves the existing eye-buffer size")
-	for i in QuestTabletop.RESOLUTION_SCALES.size():
-		var resolution_chip := _find(main, func(n: Node) -> bool:
-			return n is Chip and n.get_meta("focus_key", "") == "scale:%d" % i) as Chip
-		_check(resolution_chip != null and not resolution_chip.disabled, "Quest resolution option %d is available" % i)
-		await _click(resolution_chip)
-		var factor: float = QuestTabletop.RESOLUTION_SCALES[i]
-		_check(is_equal_approx(QuestTabletop.resolution_scale(), factor)
-			and is_equal_approx(controls.eye_resolution_multiplier(false), QuestTabletop.EYE_RESOLUTION * factor)
-			and is_equal_approx(controls.eye_resolution_multiplier(true), QuestTabletop.ORIGINAL_EYE_RESOLUTION * factor),
-			"Quest resolution %d%% adjusts both graphics modes relative to their standard eye buffers" % roundi(factor * 100))
+	_check(_find(main, func(n: Node) -> bool:
+		return n is Chip and str(n.get_meta("focus_key", "")).begins_with("scale:")) == null,
+		"Quest settings do not offer experimental resolution choices")
+	_check(is_equal_approx(QuestTabletop.device_resolution_scale("Quest 3"), 1.1)
+		and is_equal_approx(QuestTabletop.device_resolution_scale("Meta Quest 3S"), 1.1),
+		"Quest 3 headsets use 110%")
+	_check(is_equal_approx(QuestTabletop.device_resolution_scale("Quest 2"), 0.8)
+		and is_equal_approx(QuestTabletop.device_resolution_scale("Quest_2"), 0.8),
+		"Quest 2 model names use 80%")
+	var fixed_resolution := controls.eye_resolution_multiplier(false)
+	for factor in [0.5, 2.0, 1.75]:
+		Progress.set_setting("quest_render_scale", factor)
+		_check(is_equal_approx(controls.eye_resolution_multiplier(false), fixed_resolution)
+			and is_equal_approx(controls.eye_resolution_multiplier(true), fixed_resolution),
+			"both graphics modes ignore the saved experimental resolution")
 	Progress._loaded = false
 	Progress._data = {}
-	_check(is_equal_approx(QuestTabletop.resolution_scale(), 2.0), "Quest resolution survives a settings reload")
+	_check(is_equal_approx(controls.eye_resolution_multiplier(false), fixed_resolution),
+		"loading old settings cannot change fixed headset resolution")
 	var desktop_settings := VBoxContainer.new()
 	main.add_child(desktop_settings)
 	main.set("_quest_tabletop", null)
@@ -282,9 +284,12 @@ func _initialize() -> void:
 	_check(_find(desktop_settings, func(n: Node) -> bool:
 		return n is Chip and str(n.get_meta("focus_key", "")).begins_with("vsync:")) != null,
 		"desktop settings retain the VSync option")
+	_check(_find(desktop_settings, func(n: Node) -> bool:
+		return n is Chip and str(n.get_meta("focus_key", "")).begins_with("scale:")) != null,
+		"desktop settings retain their resolution options")
 	main.set("_quest_tabletop", controls)
 	desktop_settings.free()
-	Progress.set_setting(QuestTabletop.RESOLUTION_SETTING, saved_resolution)
+	Progress.set_setting("quest_render_scale", saved_resolution)
 	Progress.set_setting(TeamPalette.LOCAL_SETTING, saved_local_colour)
 	Progress.set_setting("ceasefire_min", saved_ceasefire)
 	Progress.set_setting("fog_of_war", saved_fog)

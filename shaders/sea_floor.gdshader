@@ -4,6 +4,7 @@
 // measured, so it looks the same.
 shader_type spatial;
 render_mode unshaded;
+#include "res://shaders/exploration.gdshaderinc"
 
 uniform vec4 albedo : source_color = vec4(0.2101, 0.4176, 0.4624, 1.0);
 uniform vec4 holes[8];
@@ -18,6 +19,9 @@ void vertex() {
 }
 
 void fragment() {
+	if (unexplored(world_pos)) {
+		discard;
+	}
 	for (int i = 0; i < hole_count; i++) {
 		vec4 r = holes[i];
 		if (world_pos.x > r.x && world_pos.x < r.z && world_pos.z > r.y && world_pos.z < r.w) {

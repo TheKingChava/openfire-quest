@@ -1,4 +1,5 @@
-## The original's death screen, low-poly: the view washes to black and a skull in an army helmet (the other side's
+## The death screen: original imported artwork or Open Fire's low-poly skull, according to the graphics mode.
+## The view washes to black and a skull in an army helmet (the other side's
 ## colours: the enemy laughing at you)
 ## chatters at you, with a row of the lost vehicle type's hulls underneath, lost ones crossed out from the right.
 ## It covers the player's whole view, console included (`PlayerView` keeps it above the console column; in two-player
@@ -20,6 +21,10 @@ var _row := HBoxContainer.new()
 var _title: Label
 var _time := 0.0
 var _laugh := 0.0
+var _skull_view: SharpView
+var _original_view := TextureRect.new()
+var _original_frames: Array[Texture2D] = []
+var _original := false
 
 
 func setup(p_team: int) -> void:
@@ -40,6 +45,7 @@ func setup(p_team: int) -> void:
 	v.add_theme_constant_override("separation", 10)
 	center.add_child(v)
 	var view := SharpView.new(_viewport)  # at the window's real resolution
+	_skull_view = view
 	view.custom_minimum_size = Vector2(220, 220)
 	view.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	_viewport.own_world_3d = true
@@ -48,6 +54,13 @@ func setup(p_team: int) -> void:
 	# Drawn once, out of sight, so its shaders are built with the match and not at the first loss; then only while it shows.
 	_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 	v.add_child(view)
+	_original_view.custom_minimum_size = Vector2(220, 220)
+	_original_view.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_original_view.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_original_view.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	_original_view.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_original_view.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	v.add_child(_original_view)
 	_title = UiTheme.label("", 22, Color(0.95, 0.9, 0.8), 6)
 	_title.add_theme_color_override("font_outline_color", Color.BLACK)
 	_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -56,6 +69,27 @@ func setup(p_team: int) -> void:
 	_row.add_theme_constant_override("separation", 6)
 	v.add_child(_row)
 	_build_skull()
+	_sync_skull(true)
+
+
+func _sync_skull(force: bool = false) -> void:
+	if not force and _original == OriginalArt.in_use():
+		return
+	_original = OriginalArt.in_use()
+	_skull_view.visible = not _original
+	_original_view.visible = _original
+	_original_view.texture = null
+	_original_frames.clear()
+	_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED if _original else (SubViewport.UPDATE_ALWAYS if visible else SubViewport.UPDATE_ONCE)
+	if _original:
+		var winner := 1 - team if team < 2 else 0
+		for frame in OriginalArt.SKULL_FRAMES:
+			var image := OriginalArt.skull_picture(frame, winner)
+			if image == null:
+				_original_frames.clear()
+				return
+			_original_frames.append(ImageTexture.create_from_image(image))
+		_original_view.texture = _original_frames[0]
 
 
 func _build_skull() -> void:
@@ -107,10 +141,11 @@ func _build_skull() -> void:
 
 ## Start the death screen for a lost `kind`: `total` hulls in the starting pool, `lost` of them gone.
 func show_death(kind: String, total: int, lost: int) -> void:
+	_sync_skull()
 	visible = true
 	_time = 0.0
 	_laugh = 0.0
-	_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED if _original else SubViewport.UPDATE_ALWAYS
 	_title.text = ""  # skull and hulls only, no text
 	for c in _row.get_children():
 		c.queue_free()
@@ -133,12 +168,21 @@ func hide_death() -> void:
 
 
 func _process(dt: float) -> void:
+	_sync_skull()
 	if not visible:
 		return
 	_time += dt
 	# 0.5 s hold, then fade to full black over 50 ticks.
 	_wash.color.a = clampf((_time - HOLD) / FADE, 0.0, 1.0)
 	modulate.a = 1.0
+	if _original:
+		if not _original_frames.is_empty():
+			var frame := int(round((sin(_time * 38.0) + 1.0) * 3.0)) if _laugh > 0.0 else 0
+			_original_view.texture = _original_frames[frame]
+		_original_view.pivot_offset = _original_view.size * 0.5
+		_original_view.scale = Vector2.ONE * clampf(_time * 3.0, 0.0, 1.0)
+		_laugh = maxf(0.0, _laugh - dt)
+		return
 	_skull.scale = Vector3.ONE * clampf(_time * 3.0, 0.0, 1.0)
 	_skull.rotation.y = sin(_time * 1.3) * 0.35
 	if _laugh > 0.0:

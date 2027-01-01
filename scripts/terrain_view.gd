@@ -93,6 +93,10 @@ static func grain() -> ImageTexture:
 			for x in 64:
 				var v := clampf(0.5 + rng.randfn(0.0, 0.2), 0.0, 1.0)
 				img.set_pixel(x, y, Color(v, v, v))
+		var mip_error := img.generate_mipmaps()
+		if mip_error != OK:
+			push_error("Could not build terrain grain mipmaps: " + error_string(mip_error))
+			return null
 		_grain = ImageTexture.create_from_image(img)
 	return _grain
 

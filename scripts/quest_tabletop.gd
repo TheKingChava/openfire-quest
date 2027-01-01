@@ -20,10 +20,8 @@ const STEER_GAIN := 2.5
 ## Stick this far off the nose backs up; once backing, it keeps on down to the second angle.
 const REVERSE_START := deg_to_rad(150.0)
 const REVERSE_KEEP := deg_to_rad(120.0)
-const EYE_RESOLUTION := 1.15
-const ORIGINAL_EYE_RESOLUTION := 1.30
-const RESOLUTION_SETTING := "quest_render_scale"
-const RESOLUTION_SCALES := [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0]
+## The pre-option Quest default is the common baseline in both graphics modes.
+const EYE_RESOLUTION := 1.30
 const CHASE_SCALE := 0.25
 ## Startup panel width; during a match its full width matches the map's long edge.
 const PANEL_WIDTH := 1.2
@@ -85,11 +83,6 @@ var _dock_frame_locked := false
 var _dock_frame_override := Transform3D.IDENTITY
 var _dock_frame_start := Transform3D.IDENTITY
 var _dock_scale_start := 1.0
-var _resolution_revision := 0
-var _confirmed_resolution := 1.0
-var resolution_status := ""
-var resolution_failed := false
-signal resolution_checked(message: String, failed: bool)
 
 
 func initialize(viewport: Viewport, original: bool = false) -> bool:
@@ -160,20 +153,26 @@ func initialize(viewport: Viewport, original: bool = false) -> bool:
 	_camera = camera
 	left_controller = _make_controller(origin, "LeftController", "left_hand")
 	right_controller = _make_controller(origin, "RightController", "right_hand")
+	if xr_interface is OpenXRInterface:
+		_report_eye_resolution(xr_interface)
 	return true
 
 
 static func resolution_scale() -> float:
-	return clampf(float(Progress.setting(RESOLUTION_SETTING, 1.0)), 0.5, 2.0)
+	return device_resolution_scale(OS.get_model_name())
 
 
-func set_resolution_scale(value: float) -> void:
-	Progress.set_setting(RESOLUTION_SETTING, clampf(value, 0.5, 2.0))
-	set_eye_resolution(OriginalArt.wanted())
+static func device_resolution_scale(model: String) -> float:
+	var device := model.to_lower().replace("_", " ")
+	if "quest 3" in device:
+		return 1.1
+	if "quest 2" in device:
+		return 0.8
+	return 1.0
 
 
-func eye_resolution_multiplier(original: bool) -> float:
-	return (ORIGINAL_EYE_RESOLUTION if original else EYE_RESOLUTION) * resolution_scale()
+func eye_resolution_multiplier(_original: bool) -> float:
+	return EYE_RESOLUTION * resolution_scale()
 
 
 func set_eye_resolution(original: bool) -> void:
@@ -182,57 +181,21 @@ func set_eye_resolution(original: bool) -> void:
 		var multiplier := eye_resolution_multiplier(original)
 		if not is_equal_approx(xr.render_target_size_multiplier, multiplier):
 			xr.render_target_size_multiplier = multiplier
-		if xr.is_initialized() and is_inside_tree() and is_instance_valid(_headset):
-			_refresh_eye_buffers(xr, multiplier)
 
 
-func _refresh_eye_buffers(xr: OpenXRInterface, multiplier: float) -> void:
-	_resolution_revision += 1
-	var revision := _resolution_revision
-	_resolution_feedback("Applying headset resolution…")
-	# Disabling XR clears Godot's retained render region and reconfigures the 3D buffers, including when returning to
-	# a previously allocated larger swapchain. Reset the cached view count too so re-enabling XR restores stereo buffers;
-	# don't render the XR camera against the temporary mono target. Keep the tracked scene and its world intact.
-	_headset.render_target_update_mode = SubViewport.UPDATE_DISABLED
-	_headset.use_xr = false
-	_headset.size = Vector2i.ONE
-	_headset.scaling_3d_scale = 1.0
-	await get_tree().process_frame
-	if revision != _resolution_revision:
-		return
-	_headset.use_xr = true
-	_headset.render_target_update_mode = SubViewport.UPDATE_ALWAYS
-	for i in 8:
+func _report_eye_resolution(xr: OpenXRInterface) -> void:
+	for i in 2:
 		await get_tree().process_frame
-	if revision != _resolution_revision:
-		return
 	if not xr.is_initialized():
-		var message := "OpenXR stopped before the requested resolution could be confirmed."
-		push_error(message)
-		Progress.set_setting(RESOLUTION_SETTING, _confirmed_resolution)
-		_resolution_feedback(message, true)
 		return
 	var requested := xr.get_recommended_target_size()
 	var actual := xr.get_render_target_size()
-	print("Quest eye buffer: ", actual, "; render size ", requested, " (", multiplier, "x); viewport ",
+	print("Quest fixed eye buffer: ", actual, "; render size ", requested, "; device ", OS.get_model_name(),
+		"; scale ", resolution_scale(), "; multiplier ", xr.render_target_size_multiplier, "; viewport ",
 		_headset.size, "; 3D scale ", _headset.scaling_3d_scale, "; VRS ", _headset.vrs_mode,
 		"; foveation ", xr.foveation_level, "; dynamic ", xr.foveation_dynamic)
-	# A larger swapchain is normal after reducing resolution: OpenXR renders to a smaller region of it.
 	if actual.x + 1 < requested.x or actual.y + 1 < requested.y or not Vector2(_headset.size).is_equal_approx(actual):
-		var message := "Headset resolution failed: buffer %s, requested %s. Restoring the last confirmed setting." % [actual, requested]
-		push_error(message)
-		Progress.set_setting(RESOLUTION_SETTING, _confirmed_resolution)
-		xr.render_target_size_multiplier = (ORIGINAL_EYE_RESOLUTION if OriginalArt.wanted() else EYE_RESOLUTION) * _confirmed_resolution
-		_resolution_feedback(message, true)
-		return
-	_confirmed_resolution = resolution_scale()
-	_resolution_feedback("Headset render size: %d × %d; 3D scale: 100%%." % [roundi(requested.x), roundi(requested.y)])
-
-
-func _resolution_feedback(message: String, failed: bool = false) -> void:
-	resolution_status = message
-	resolution_failed = failed
-	resolution_checked.emit(message, failed)
+		push_error("Quest fixed eye resolution mismatch: buffer %s, requested %s, viewport %s." % [actual, requested, _headset.size])
 
 
 func place_game(game: Node3D) -> void:
