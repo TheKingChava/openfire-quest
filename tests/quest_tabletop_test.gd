@@ -71,6 +71,7 @@ func _initialize() -> void:
 	tabletop.move_table(PackedVector3Array([a * 100.0, b * 100.0]))
 	_check(is_equal_approx(tabletop.table_scale(), before * Tabletop.MAX_ZOOM), "resizing is limited")
 	tabletop.move_table(PackedVector3Array())
+	tabletop._zoom = 1.0
 
 	tabletop._panel = tabletop._make_panel(root)
 	var head := Transform3D(Basis.IDENTITY, Vector3(0, 1.5, 0.3)).looking_at(Vector3(-0.15, 1.1, 0))
@@ -258,14 +259,21 @@ func _test_driving() -> void:
 				var heading := 1.0
 				var throttle := 0.0
 				for i in 120:
-					var input: Dictionary = Tabletop.drive_toward(push, head, at, table, heading, "tank")
+					var input: Dictionary = Tabletop.drive_toward(push, head, at, table, heading, "tank", throttle < 0.0)
 					heading += float(input["steer"]) * 0.05
 					throttle = input["throttle"]
-				var facing := (table * MapWorld.to_3d(sin(heading), cos(heading))).normalized()
-				_check(facing.dot(wanted) > 0.99 and throttle > 0.95,
+				# A stick behind the nose backs that way.
+				var facing := (table * MapWorld.to_3d(sin(heading), cos(heading))).normalized() * signf(throttle)
+				_check(facing.dot(wanted) > 0.99 and absf(throttle) > 0.95,
 					"stick %s drives that way (table %.1f, side %.1f)" % [push, turn, side])
 	var behind: Dictionary = Tabletop.drive_toward(Vector2(0, -1), Transform3D(Basis.IDENTITY, at + Vector3(0, 0.6, 0.7)), at, Basis.IDENTITY, 0.0, "tank")
-	_check(behind["throttle"] == 0.0 and absf(behind["steer"]) == 1.0, "a tank turns round before driving the other way")
+	_check(behind["throttle"] == -1.0 and behind["steer"] == 0.0, "the stick opposite the nose backs up")
+	var table_head := Transform3D(Basis.IDENTITY, at + Vector3(0, 0.6, 0.7))
+	var aside := Vector2(sin(deg_to_rad(45.0)), -cos(deg_to_rad(45.0)))  # 135° off the nose
+	var turning: Dictionary = Tabletop.drive_toward(aside, table_head, at, Basis.IDENTITY, 0.0, "tank")
+	var backing: Dictionary = Tabletop.drive_toward(aside, table_head, at, Basis.IDENTITY, 0.0, "tank", true)
+	_check(turning["throttle"] >= 0.0 and backing["throttle"] < 0.0, "135 degrees turns, unless already backing")
+	_check(Tabletop.drive_toward(Vector2(0, -1), table_head, at, Basis.IDENTITY, 0.0, "helicopter")["throttle"] >= 0.0, "the helicopter turns round instead")
 	_check(Tabletop.drive_toward(Vector2.ZERO, Transform3D.IDENTITY, at, Basis.IDENTITY, 0.0, "jeep")["throttle"] == 0.0, "a centred stick stops")
 
 
@@ -554,6 +562,7 @@ func _test_controller_path() -> void:
 		"chase-to-selection immediately shows the refreshed table and selector without gripping or resizing")
 	_check(((dispatcher.transform * controls._playable_center - head_pose.origin) * Vector3(1, 0, 1)).normalized().is_equal_approx(-head_pose.basis.z),
 		"returning from recentered chase puts the tabletop ahead of the seated player")
+	await _test_follow_and_wrist(controls, dispatcher, tank, seat, world, stats, trackers[0])
 	var configured := {"opened": false}
 	dispatcher.configure_requested.connect(func() -> void: configured["opened"] = true)
 	var receiver := PauseInput.new()
@@ -612,6 +621,63 @@ func _test_controller_path() -> void:
 		XRServer.remove_tracker(tracker)
 	XRServer.remove_tracker(head_tracker)
 	controls.free()
+
+
+func _test_follow_and_wrist(controls: Tabletop, dispatcher: Game, tank: Vehicle, seat: Game.Seat, world: MapWorld, stats: Dictionary, left: XRPositionalTracker) -> void:
+	var previous: Variant = Progress.setting(Tabletop.FOLLOW_SETTING, false)
+	controls._chase_requested = false
+	controls._window = root
+	seat.state = Game.State.DRIVING
+	seat.vehicle = tank
+	controls._update_view(0.0)
+	controls._apply()
+	var table := controls._table_position
+	var scale_before := dispatcher.basis
+	tank.x = controls._playable_center.x + 40.0
+	tank.z = controls._playable_center.z - 30.0
+	var at := MapWorld.to_3d(tank.x, tank.z)
+	var docked := controls._panel.transform
+	Progress.set_setting(Tabletop.FOLLOW_SETTING, true)
+	for i in 120:
+		controls._update_follow(1.0 / 60.0)
+	_check((dispatcher.transform * at).is_equal_approx(table), "keep centered slides the vehicle to the table's middle")
+	_check(dispatcher.basis.is_equal_approx(scale_before), "keep centered never turns or resizes the map")
+	_check(controls._panel.transform.is_equal_approx(docked), "the docked screen stays put while the map slides")
+	Progress.set_setting(Tabletop.FOLLOW_SETTING, false)
+	for i in 120:
+		controls._update_follow(1.0 / 60.0)
+	_check((dispatcher.transform * controls._playable_center).is_equal_approx(table), "turning it off puts the map back")
+	var zoom := controls._zoom
+	controls._zoom = Tabletop.MAX_ZOOM
+	controls._apply()
+	_check(controls._panel.basis.x.length() < dispatcher.basis.x.length() * (controls._map_half.x * 2.0 / Tabletop.PANEL_WIDTH),
+		"zooming far in leaves the screen within reach")
+	controls._zoom = zoom
+	controls._apply()
+	var view := PlayerView.new()
+	dispatcher._ui.add_child(view)
+	view.setup(0, 0, world, stats, "test", {}, true, true)
+	seat.view = view
+	controls._wrist = controls._make_panel(root)
+	controls.add_child(controls._wrist)
+	var head := controls._tracked_head()
+	controls._update_wrist(head)
+	_check(not controls._wrist.visible, "no wrist dashboard on the tabletop")
+	controls._chasing = true
+	left.set_pose("aim", Transform3D(Basis.IDENTITY, Vector3(-0.2, 1.1, -0.3)), Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_HIGH)
+	await process_frame
+	await process_frame
+	controls._update_wrist(head)
+	var material := (controls._wrist.mesh as QuadMesh).material as StandardMaterial3D
+	_check(controls._wrist.visible and material.uv1_scale.y < 0.5 and (controls._wrist.mesh as QuadMesh).size.x <= 0.25,
+		"the chase view wears the dashboard on the left wrist")
+	controls._chasing = false
+	controls._update_wrist(head)
+	controls._wrist.free()
+	controls._wrist = null
+	seat.view = null
+	view.free()
+	Progress.set_setting(Tabletop.FOLLOW_SETTING, previous)
 
 
 func _test_original_shadow_path() -> void:

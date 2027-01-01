@@ -46,7 +46,7 @@ func _draw() -> void:
 	var r := Rect2(Vector2.ZERO, size)
 	draw_texture_rect(Kit.steel(Vector2i(int(size.x), int(size.y))), r, false)
 	if swatch.a > 0.0:
-		draw_rect(r.grow(-4), swatch)
+		draw_rect(r.grow(-4), Color(0.38, 0.38, 0.38) if disabled else swatch)
 	draw_line(Vector2(0, 0.5), Vector2(size.x, 0.5), Color(1, 1, 1, 0.5), 1.0)
 	draw_line(Vector2(0, size.y - 0.5), Vector2(size.x, size.y - 0.5), Color(0, 0, 0, 0.35), 1.0)
 	var on := button_pressed

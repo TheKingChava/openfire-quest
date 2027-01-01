@@ -141,6 +141,8 @@ var quest_controls: QuestTabletop
 const TABLETOP_SEA_TILES := 1
 ## Hide unexplored terrain without drawing visible fog or clouds.
 const TABLETOP_FOG := true
+## The match setting (`Progress` "fog_of_war", the host's online), set before `start`.
+var fog_of_war := false
 var _fog: FogOfWar
 ## Player names by seat (set by the menu before `start`).
 var names: Array = ["Player 1", "Player 2"]
@@ -310,7 +312,7 @@ func start(entry: Dictionary, p_mode: int = Mode.SOLO) -> bool:
 
 	_build_views()
 	_build_quest_ceasefire()
-	if quest_controls and mode in [Mode.SOLO, Mode.VS_CPU, Mode.HOST, Mode.CLIENT] and TABLETOP_FOG:
+	if quest_controls and mode in [Mode.SOLO, Mode.VS_CPU, Mode.HOST, Mode.CLIENT] and TABLETOP_FOG and fog_of_war:
 		_add_fog()
 	set_daylight(Daylight.wanted())
 	_build_snow()
@@ -2150,7 +2152,7 @@ func _win(team: int) -> void:
 		audio.music("")
 		var clip := VictoryClip.new()
 		add_child(clip)
-		clip.setup(rfm.difficulty)
+		clip.setup(rfm.difficulty, quest_controls != null)
 		clip.finished.connect(func() -> void:
 			audio.music("win")
 			show_end.call())
@@ -2176,6 +2178,7 @@ func _open_pause() -> void:
 		return
 	_pause = PauseMenu.new()
 	_pause.can_configure = not configure_requested.get_connections().is_empty()
+	_pause.keyboard_hint = quest_controls == null
 	add_child(_pause)
 	# Online the match keeps running for the other player; locally it freezes.
 	var local_only := mode in [Mode.SOLO, Mode.HOTSEAT, Mode.VS_CPU]

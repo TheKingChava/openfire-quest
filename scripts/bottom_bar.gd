@@ -85,6 +85,11 @@ func setup(world: MapWorld, compact: bool) -> void:
 	_switch_off()
 
 
+## The dashboard's console on screen, for the headset's wrist view.
+func console_rect() -> Rect2:
+	return _console.get_global_rect()
+
+
 ## The dashboard for `kind`, its gauges empty and its radar dark until it is up (`update_vehicle`).
 func _set_dash(kind: String, team: int) -> void:
 	if _dash == kind and _team == team:

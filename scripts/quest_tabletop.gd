@@ -6,12 +6,19 @@ extends Node
 const TABLE_SIZE := 1.2
 const TABLE_POSITION := Vector3(0.0, 0.74, -0.65)
 const MIN_ZOOM := 0.25
-const MAX_ZOOM := 4.0
+const MAX_ZOOM := 12.0
+## The docked screen grows with the map only this far; past it, it would be out of reach.
+const PANEL_MAX_ZOOM := 4.0
+const FOLLOW_SETTING := "tabletop_follow"
+const WRIST_WIDTH := 0.22
 const STICK_DEADZONE := 0.18
 const POOL_DEADZONE := 0.55
 ## Metres of gaze added to the head-to-vehicle line, and steering per radian off the way the stick points.
 const HEAD_GAZE_PULL := 0.2
 const STEER_GAIN := 2.5
+## Stick this far off the nose backs up; once backing, it keeps on down to the second angle.
+const REVERSE_START := deg_to_rad(150.0)
+const REVERSE_KEEP := deg_to_rad(120.0)
 const EYE_RESOLUTION := 1.15
 const ORIGINAL_EYE_RESOLUTION := 1.30
 const CHASE_SCALE := 0.25
@@ -45,6 +52,8 @@ var _origin: XROrigin3D
 var _headset: SubViewport
 var _chase_requested := false
 var _chasing := false
+## The vehicle the left stick is backing up, by instance id (0: none).
+var _reversing_id := 0
 var _chase_yaw := 0.0
 var _chase_head_origin := Vector3.ZERO
 var _chase_head_yaw := 0.0
@@ -57,6 +66,9 @@ var _map_center := Vector3.ZERO
 var _map_extent := 256.0
 var _playable_center := Vector3.ZERO
 var _playable_half := Vector3.ONE
+## The map point held over the table's centre: the islands' middle, or the vehicle with "Keep vehicle centered".
+var _follow_at := Vector3.ZERO
+var _wrist: MeshInstance3D
 var _zoom := 1.0
 var _yaw := 0.0
 var _grip_count := 0
@@ -123,6 +135,10 @@ func initialize(viewport: Viewport, original: bool = false) -> bool:
 	_panel = _make_panel(viewport)
 	_panel.visible = false
 	origin.add_child(_panel)
+	_wrist = _make_panel(viewport)
+	_wrist.name = "WristScreen"
+	_wrist.visible = false
+	origin.add_child(_wrist)
 	_laser = _make_laser()
 	origin.add_child(_laser)
 	var camera := XRCamera3D.new()
@@ -180,6 +196,7 @@ func frame_map(land: AABB, playable: AABB = AABB()) -> void:
 	_playable_center = Vector3(area.get_center().x, 0.0, area.get_center().z)
 	_playable_half = area.size * 0.5
 	_dock_edge = Vector3.ZERO  # Game placement happens before this match's bounds are known.
+	_follow_at = _playable_center
 	_apply()
 
 
@@ -293,7 +310,9 @@ func spawn_from_head(head: Transform3D) -> void:
 	if forward.length_squared() < 0.01:
 		return
 	forward = forward.normalized()
-	var distance := maxf(0.85, _playable_half.z * table_scale() + 0.25)
+	# With the vehicle held at the centre it starts at arm's length; otherwise the whole of the map starts ahead.
+	var half := 0.0 if bool(Progress.setting(FOLLOW_SETTING, false)) else _playable_half.z * table_scale()
+	var distance := maxf(0.85, half + 0.25)
 	_table_position = head.origin + forward * distance
 	_table_position.y = head.origin.y - 0.65
 	_yaw = atan2(-forward.x, -forward.z)
@@ -377,13 +396,68 @@ func _apply() -> void:
 		return
 	_game.visible = not _needs_spawn or _chasing
 	var placed := Basis(Vector3.UP, _yaw).scaled(Vector3.ONE * (CHASE_SCALE if _chasing else table_scale()))
-	_game.transform = Transform3D(placed, _table_position - placed * _playable_center)
+	_game.transform = Transform3D(placed, _table_position - placed * (_playable_center if _chasing else _follow_at))
 	RenderingServer.global_shader_parameter_set("tabletop_inverse", _game.transform.affine_inverse())
 	RenderingServer.global_shader_parameter_set("tabletop_bounds", Vector4(_map_center.x - _map_half.x, _map_center.z - _map_half.z,
 		_map_center.x + _map_half.x, _map_center.z + _map_half.z))
 	RenderingServer.global_shader_parameter_set("tabletop_active", true)
 	if _panel != null and _camera != null:
 		position_panel(_tracked_head())
+
+
+func _panel_scale() -> float:
+	return minf(table_scale(), TABLE_SIZE / _map_extent * PANEL_MAX_ZOOM)
+
+
+## Where the map would lie unpanned: the docked screen stays put while "Keep vehicle centered" moves the map.
+func _table_frame() -> Transform3D:
+	var frame := _game.transform
+	if not _chasing:
+		frame.origin += frame.basis * (_follow_at - _playable_center)
+	var shrink := _panel_scale() / table_scale()
+	return frame * Transform3D(Basis.from_scale(Vector3.ONE * shrink), _playable_center * (1.0 - shrink))
+
+
+## Pan (never turn or resize) the map so the driven vehicle stays over the table's centre.
+func _update_follow(delta: float) -> void:
+	if not is_instance_valid(_game):
+		return
+	var target := _playable_center
+	if bool(Progress.setting(FOLLOW_SETTING, false)) and not _chasing:
+		var vehicle := _local_vehicle()
+		if vehicle == null:
+			return  # In the bunker the map stays where it was.
+		target = MapWorld.to_3d(vehicle.x, vehicle.z)
+	if _follow_at.is_equal_approx(target):
+		return
+	# Driving is followed exactly; a jump to another vehicle, or turning the setting off, glides.
+	_follow_at = _follow_at.move_toward(target, maxf(40.0, _follow_at.distance_to(target) * 3.0) * delta)
+	_apply()
+
+
+## In the chase view the dashboard (radar, fuel, ammo) rides on the left wrist.
+func _update_wrist(head: Transform3D) -> void:
+	if _wrist == null:
+		return
+	var view: PlayerView = null
+	if _chasing and not _in_menu() and left_controller.get_has_tracking_data():
+		for seat: Game.Seat in (_game as Game).seats:
+			if seat.local and seat.view != null:
+				view = seat.view
+				break
+	_wrist.visible = view != null
+	if view == null:
+		return
+	var screen := _window.get_visible_rect().size
+	var rect := view.bar.console_rect()
+	var mesh := _wrist.mesh as QuadMesh
+	mesh.size = Vector2(WRIST_WIDTH, WRIST_WIDTH * rect.size.y / maxf(rect.size.x, 1.0))
+	var mat := mesh.material as StandardMaterial3D
+	mat.uv1_scale = Vector3(rect.size.x / screen.x, rect.size.y / screen.y, 1.0)
+	mat.uv1_offset = Vector3(rect.position.x / screen.x, rect.position.y / screen.y, 0.0)
+	var at := left_controller.transform * Vector3(0.0, 0.06, 0.1)
+	var facing := Basis.looking_at(at - head.origin) if at.distance_to(head.origin) > 0.01 and absf((at - head.origin).normalized().y) < 0.99 else Basis.IDENTITY
+	_wrist.transform = Transform3D(facing, at)
 
 
 func _face_panel(at: Vector3, head: Vector3) -> void:
@@ -403,8 +477,9 @@ func position_panel(head: Transform3D) -> void:
 		if _needs_spawn:
 			_panel.visible = false
 			return
+		var table := _table_frame()
 		if _dock_edge == Vector3.ZERO:
-			var local_head := _game.transform.affine_inverse() * head.origin - _map_center
+			var local_head := table.affine_inverse() * head.origin - _map_center
 			if _map_half.x >= _map_half.z:
 				_dock_edge.z = (1.0 if local_head.z < 0.0 else -1.0) * _map_half.z
 			else:
@@ -413,7 +488,7 @@ func position_panel(head: Transform3D) -> void:
 		var scale_to_edge := length / PANEL_WIDTH
 		var at := _map_center + _dock_edge
 		at.y += (_panel.mesh as QuadMesh).size.y * scale_to_edge * 0.5
-		_panel.transform = _game.transform * Transform3D(Basis.looking_at(_dock_edge.normalized()) * scale_to_edge, at)
+		_panel.transform = table * Transform3D(Basis.looking_at(_dock_edge.normalized()) * scale_to_edge, at)
 	elif not _panel_placed:
 		if head.origin.length_squared() < 0.01:
 			return  # Wait for the first tracked headset pose before placing the startup menu.
@@ -554,7 +629,10 @@ func read_vehicle_input(vehicle: Vehicle) -> Dictionary:
 			return input
 		var at := _game.global_transform * MapWorld.to_3d(vehicle.x, vehicle.z)
 		var head := _origin.global_transform * _tracked_head() if _origin != null else _tracked_head()
-		input.merge(drive_toward(drive, head, at, _game.global_transform.basis, vehicle.heading, vehicle.kind), true)
+		var reversing := vehicle.get_instance_id() == _reversing_id
+		var way := drive_toward(drive, head, at, _game.global_transform.basis, vehicle.heading, vehicle.kind, reversing)
+		_reversing_id = vehicle.get_instance_id() if way["throttle"] < 0.0 else 0
+		input.merge(way, true)
 	return input
 
 
@@ -571,8 +649,9 @@ static func vehicle_input(aim: Vector2, primary: float, secondary: float, tertia
 
 
 ## Throttle and steer that take a vehicle facing `heading`, standing at `at` in the room, the way `stick` points for
-## someone whose head is at `head`, over a table turned as `table`.
-static func drive_toward(stick: Vector2, head: Transform3D, at: Vector3, table: Basis, heading: float, kind: String) -> Dictionary:
+## someone whose head is at `head`, over a table turned as `table`. A ground vehicle backs up when the stick points
+## about opposite its nose; `reversing` keeps it backing over a wider arc, so it doesn't flip at the boundary.
+static func drive_toward(stick: Vector2, head: Transform3D, at: Vector3, table: Basis, heading: float, kind: String, reversing: bool = false) -> Dictionary:
 	var push := minf(stick.length(), 1.0)
 	if push == 0.0:
 		return {"throttle": 0.0, "steer": 0.0}
@@ -583,12 +662,15 @@ static func drive_toward(stick: Vector2, head: Transform3D, at: Vector3, table: 
 	var local := table.inverse() * wanted
 	# MapWorld.to_3d mirrors z.
 	var error := angle_difference(heading, atan2(local.x, -local.z))
+	var back := kind != "helicopter" and absf(error) >= (REVERSE_KEEP if reversing else REVERSE_START)
+	if back:
+		error = wrapf(error + PI, -PI, PI)  # the tail leads
 	var steer := 0.0 if absf(error) < 0.02 else clampf(error * STEER_GAIN, -1.0, 1.0)
 	# A tank turns on the spot until it roughly faces the way; a jeep has to drive round.
 	var facing := maxf(cos(error), 0.0)
 	if kind == "jeep":
 		facing = maxf(facing, 0.4)
-	return {"throttle": push * facing, "steer": steer}
+	return {"throttle": push * (-facing if back else facing), "steer": steer}
 
 
 func _process(_delta: float) -> void:
@@ -600,6 +682,8 @@ func _process(_delta: float) -> void:
 	_update_spawn(_delta)
 	_read_view_toggle()
 	_update_view(_delta)
+	_update_follow(_delta)
+	_update_wrist(_tracked_head())
 	RenderingServer.global_shader_parameter_set("quest_sprite_facing", _sprite_facing_active())
 	RenderingServer.global_shader_parameter_set("tabletop_active", is_instance_valid(_game))
 	_panel.visible = not _chasing or _in_menu()

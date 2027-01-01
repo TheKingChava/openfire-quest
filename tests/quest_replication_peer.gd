@@ -95,6 +95,7 @@ func _initialize() -> void:
 	_report("boot")
 	_reporting = true
 	if _role == "host":
+		Progress.set_setting("fog_of_war", true)  # the guest takes the host's setting
 		await _host()
 	else:
 		await _guest()
@@ -428,6 +429,19 @@ func _converged() -> bool:
 	return true
 
 
+## Presses the fourth swatch on the colour picker when it is up; the host's colour must be greyed out.
+func _pick_colour() -> bool:
+	if _main._screen == null or _game() != null:
+		return false
+	var swatches: Array = _main._screen.find_children("*", "Button", true, false).filter(
+		func(b: Node) -> bool: return b is Chip and (b as Chip).swatch.a > 0.0)
+	if swatches.size() != TeamPalette.PRESETS.size() or (swatches[3] as Button).disabled:
+		return false
+	_check((swatches[0] as Button).disabled, "the host's colour is greyed out")
+	(swatches[3] as Button).pressed.emit()
+	return true
+
+
 func _quiet() -> void:
 	_game().turrets._turrets.clear()
 	_game().troops.set_physics_process(false)
@@ -440,13 +454,17 @@ func _guest() -> void:
 		return
 	_main._show_join()
 	_main._join("127.0.0.1")
+	_check(await _wait(func() -> bool: return _pick_colour() or _game() != null, 600), "guest is asked for a team colour")
 	_check(await _wait(func() -> bool: return _game() != null, 600), "guest starts through actual Main authentication and net_begin")
+	_check(TeamPalette.chosen() == [0, 3], "the match uses the host's colour and the guest's pick: %s" % str(TeamPalette.chosen()))
+	_check(_game().fog_of_war, "the guest plays with the host's fog of war setting")
 	var joined_again := false
 	for tick in 5400:
 		if _last_phase == "rejoin" and not joined_again:
 			joined_again = true
 			_main._show_join()
 			_main._join("127.0.0.1")
+		_pick_colour()
 		if _last_phase == "done":
 			_check(failures.is_empty(), "guest received all replication phases")
 			_report("complete")

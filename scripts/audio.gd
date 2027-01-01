@@ -263,7 +263,10 @@ func is_holding(key: String) -> bool:
 
 static func allows_position(at: Variant) -> bool:
 	var fog := FogOfWar.current
-	return at == null or fog == null or not fog.private_online or fog.is_explored(Vector2(at.x, -at.z))
+	if at == null or fog == null or not fog.private_online:
+		return true
+	# The open sea off the map has nothing to hide, and vehicles can go out into it.
+	return maxf(absf(at.x), absf(at.z)) >= MapWorld.HALF or fog.is_explored(Vector2(at.x, -at.z))
 
 
 ## Where the ears are, in px (`SoundMix.px`, z the height): one player's view hears with two, ten px either side of

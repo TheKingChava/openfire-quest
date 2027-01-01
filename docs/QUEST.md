@@ -50,8 +50,9 @@ Controller models: [WebXR Input Profiles](../assets/quest_controls_license.txt),
 | Control | Action |
 | --- | --- |
 | Left stick | Drive relative to your view |
+| Left stick opposite your vehicle's nose | Reverse (tank, jeep, ASV) |
 | Either grip | Move the tabletop |
-| Both grips | Resize and rotate the tabletop |
+| Both grips | Resize (zoom in up to 12×) and rotate the tabletop |
 | Right stick click | Switch to chase when driving |
 | X | Pause |
 
@@ -101,19 +102,26 @@ Controller models: [WebXR Input Profiles](../assets/quest_controls_license.txt),
 
 1. Start a Training game and select a map and vehicle. The playable island appears in front of you; your real table is
    visible through passthrough. Hold a grip to move it, or both grips to resize and rotate it.
-2. Explore to reveal the island. Find the enemy flag by destroying its flag building, collect the flag with the jeep,
-   and drive the jeep back to your base.
+2. Explore the island (with fog of war on, explore to reveal it). Find the enemy flag by destroying its flag building,
+   collect the flag with the jeep, and drive the jeep back to your base.
 3. Click the right stick while driving for chase view. Click again to return to the tabletop. Your head can look around.
+   In chase view the dashboard (radar, fuel and ammo) rides on your left wrist.
 4. In an ASV, release both triggers and press B or Y to lay a mine on land. Mines have a cooldown and arm after a delay.
    In an airborne helicopter, B or Y switches shells and missiles; release the button before firing.
 5. Press X to pause and choose **Configure** for settings. Original uses the original's sprites; Open Fire uses its 3D
-   graphics. The player's chosen team colour applies to their units.
+   graphics. The player's chosen team colour applies to their units. In **Configure → Screen**, turn on
+   **Keep vehicle centered** to have the tabletop slide so your vehicle stays in the middle (it never turns or resizes
+   the map).
+
+**Fog of war** is a choice on the mission screen, **Off** by default. It applies to Training, computer and online
+matches (online, the host's choice applies to both players). With it off, everyone sees the whole map, including the
+computer.
 
 To play against the computer, choose **Vs computer** on the mission screen, select its skill and a two-player map,
-then choose **Start**. Choose **Training** to return to solo maps. Your units reveal the map as you explore.
-The computer has its own persistent exploration, with 50% wider sight: 12 tiles around its home and ground vehicles,
-16.5 around its helicopter. It scouts unexplored ground and searches discovered flag buildings; it cannot target
-your vehicle or flag on ground it has not explored. Your sight range is unchanged.
+then choose **Start**. Choose **Training** to return to solo maps. With fog of war on, your units reveal the map as you
+explore and the computer has its own persistent exploration, with 50% wider sight: 12 tiles around its home and ground
+vehicles, 16.5 around its helicopter. It scouts unexplored ground and searches discovered flag buildings; it cannot
+target your vehicle or flag on ground it has not explored. Your sight range is unchanged.
 Its ground vehicles keep to the centre of narrow water crossings and avoid reversing into deep water during stuck recovery.
 Choose a ceasefire of **Off**, **1**, **3**, **5**, or **10 minutes**; a headset countdown shows when you can damage
 the enemy.
@@ -125,19 +133,25 @@ fleet ends the match but does not count toward map completion.
 On the mission screen choose **Online**, then Host or Join and use the six-letter code. Each player needs a compatible
 Quest build and their own matching imported PC game maps. Internet rendezvous and relay depend on an external service;
 two physical headsets on separate networks have not yet been verified. LAN is also supported.
+Each player who joins picks their colour (a colour the host took is greyed out). Both headsets need 0.2.1 or newer;
+0.2.0 and 0.2.1 can't play each other.
 
 Select a text field to open the on-screen keyboard. Point at keys and press the right trigger; use **abc** to switch
 from capitals to lowercase. Choose **Done** to close it, then choose **Connect**. The keyboard also works for player
 names and other text fields.
 
-Each headset has its own tabletop and exploration: only your own base and vehicles reveal your map. Unexplored enemy
+Each headset has its own tabletop: with fog of war on, only your own base and vehicles reveal your map. Unexplored
 units and map markers are hidden, and sounds from unexplored positions are suppressed. Exploration is local
 presentation, not a network security boundary; it does not change the shared simulation. There is no split screen:
 each player can independently switch between tabletop and chase with the right-stick click, keeping their own reveal.
 
 ## Updating and troubleshooting
 
-- Install an update signed with the same key using `adb install -r` (or your sideloading tool's update option). Do not
+- From 0.2.1 the headset can update itself: when a newer release is out, the mission screen shows **Update**
+  (or use **Configure → Startup → Check now**). It downloads the APK from this project's GitHub releases, checks it
+  against GitHub's SHA-256 and opens Android's installer for you to confirm; if Android says this app may not install
+  unknown apps, allow it and try again. Your import and settings stay.
+- To update by computer, install an update signed with the same key using `adb install -r` (or your sideloading tool's update option). Do not
   uninstall or clear app data if you want to keep your import and settings. Updating with `adb install -r` has been
   tested; the SideQuest update path has not. This build is signed with an Android debug key; a build signed with a
   different key cannot update it in place.

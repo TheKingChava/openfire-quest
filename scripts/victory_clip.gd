@@ -29,7 +29,7 @@ static func available(level: int) -> bool:
 	return FilmRect.available(dir_for_level(level))
 
 
-func setup(level: int) -> void:
+func setup(level: int, headset: bool = false) -> void:
 	layer = 30
 	var root := Control.new()
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -55,7 +55,7 @@ func setup(level: int) -> void:
 	area.add_child(frame)
 	_film.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	frame.content.add_child(_film)
-	root.add_child(PauseMenu.hint_strip("Any key skips · the result follows", STRIP_H, 20))
+	root.add_child(PauseMenu.hint_strip("The result follows" if headset else "Any key skips · the result follows", STRIP_H, 20))
 	_film.ended.connect(_finish)
 	_film.play(dir_for_level(level))
 

@@ -14,6 +14,7 @@ func _initialize() -> void:
 	var game := Game.new()
 	root.add_child(game)
 	game.quest_controls = controls
+	game.fog_of_war = true
 	game.start({"id": "custom:arena", "name": "Arena", "playerMode": "2player", "level": 0, "path": "", "rfm": arena}, Game.Mode.VS_CPU)
 	game.set_physics_process(false)
 	game.hazards.set_physics_process(false)
@@ -96,6 +97,9 @@ func _initialize() -> void:
 	game.quest_controls = null
 	_check(ai._enemy() == player, "non-Quest VS_CPU retains its existing omniscient opponent behavior")
 	game.quest_controls = controls
+	game.fog_of_war = false
+	_check(ai._enemy() == player and ai._knows_position(unseen), "with fog of war off the computer sees everything")
+	game.fog_of_war = true
 
 	game.flags[0] = original_enemy_flag
 	game.seats[0].vehicle = null
@@ -140,6 +144,7 @@ func _hidden_houses() -> void:
 	var controls := QuestTabletop.new()
 	var game := Game.new()
 	game.quest_controls = controls
+	game.fog_of_war = true
 	root.add_child(game)
 	game.start({"id": "custom:search", "name": "Search", "playerMode": "2player", "level": 0, "path": "", "rfm": arena}, Game.Mode.VS_CPU)
 	game.set_physics_process(false)
@@ -170,6 +175,7 @@ func _water_recovery() -> void:
 	var controls := QuestTabletop.new()
 	var game := Game.new()
 	game.quest_controls = controls
+	game.fog_of_war = true
 	root.add_child(game)
 	game.start({"id": "custom:water", "name": "Water", "playerMode": "2player", "level": 0, "path": "", "rfm": arena}, Game.Mode.VS_CPU)
 	game.set_physics_process(false)
@@ -244,6 +250,7 @@ func _full_matches() -> void:
 		var game := Game.new()
 		game.names = ["Idle player", "Computer"]
 		game.quest_controls = controls
+		game.fog_of_war = true
 		root.add_child(game)
 		_check(game.start(entry, Game.Mode.VS_CPU), "%s shipped map loads for the Quest match" % ids[index])
 		if game.world == null:

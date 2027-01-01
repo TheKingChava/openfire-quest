@@ -14,7 +14,7 @@ class_name OnlineMatch
 extends RefCounted
 
 const GAME := "openfire"
-const QUEST_PROTOCOL := 2
+const QUEST_PROTOCOL := 3
 
 
 ## This computer's authentication data.

@@ -23,6 +23,7 @@ const HINT := "Esc resumes · M toggles music"
 
 ## False greys CONFIGURE out (nothing to open yet). Set before the menu enters the tree.
 var can_configure := true
+var keyboard_hint := true
 var plates: Array[SteelPlate] = []
 
 
@@ -51,7 +52,7 @@ func _ready() -> void:
 	root.add_child(stage)
 	_build_poster(stage)
 	var first := _build_plates(stage)
-	root.add_child(hint_strip(HINT, HINT_H, 15))
+	root.add_child(hint_strip(HINT if keyboard_hint else "", HINT_H, 15))
 	first.grab_focus()
 
 

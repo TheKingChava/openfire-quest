@@ -13,6 +13,8 @@ func _initialize() -> void:
 	var saved_graphics: Variant = Progress.setting(OriginalArt.SETTING, OriginalArt.OPEN_FIRE)
 	var saved_ceasefire: Variant = Progress.setting("ceasefire_min", 0)
 	Progress._data["settings"].erase("ceasefire_min")
+	var saved_fog: Variant = Progress.setting("fog_of_war", false)
+	Progress._data["settings"].erase("fog_of_war")
 	main = load("res://scripts/main.gd").new()
 	controls = QuestTabletop.new()
 	controls.process_mode = Node.PROCESS_MODE_DISABLED
@@ -22,12 +24,15 @@ func _initialize() -> void:
 	root.add_child(main)
 	await process_frame
 	await process_frame
-	_check(main.call("_display_version") == "0.2.0" and Updater.current_version() == ProjectSettings.get_setting("application/config/version"),
+	_check(main.call("_display_version") == "0.2.1" and Updater.current_version() == ProjectSettings.get_setting("application/config/version"),
 		"Quest displays its build version without changing the existing network compatibility version")
 	main.call("_choose_map", Game.Mode.SOLO)
 	await process_frame
 	await process_frame
 	_check(_ceasefire_chip(0) == null, "training has no computer ceasefire choices")
+	_check(_fog_chip(0) != null and _fog_chip(0).button_pressed, "fog of war is a match setting, off by default")
+	await _click(_fog_chip(1))
+	_check(bool(Progress.setting("fog_of_war", false)), "the fog of war choice is saved")
 	main.call("_choose_map", Game.Mode.HOST)
 	await process_frame
 	await process_frame
@@ -36,6 +41,22 @@ func _initialize() -> void:
 	await process_frame
 	await process_frame
 	_check(_plate("VS COMPUTER") != null and _plate("ONLINE") != null, "training retains online and offers the computer")
+	var updater := QuestUpdater.new()
+	main.add_child(updater)
+	main.set("_quest_update", updater)
+	_check(_plate("UPDATE") == null, "no update plate without a newer release")
+	updater.release = {"version": "9.9.9", "notes": PackedStringArray(["· a change"]), "url": "", "size": 0, "digest": ""}
+	main.call("_on_update_checked", updater.release, "")
+	await process_frame
+	await process_frame
+	await _click(_plate("UPDATE"))
+	_check(_plate("DOWNLOAD AND INSTALL") != null, "a newer release offers download and install from the missions")
+	updater.release = {}
+	main.set("_quest_update", null)
+	updater.queue_free()
+	main.call("_choose_map", Game.Mode.SOLO)
+	await process_frame
+	await process_frame
 	await _click(_plate("VS COMPUTER"))
 	_check(_plate("TRAINING") != null and _plate("ONLINE") != null, "computer screen retains training and online")
 	_check(_ceasefire_chip(0) != null and _ceasefire_chip(0).button_pressed,
@@ -170,6 +191,7 @@ func _initialize() -> void:
 	Progress.set_setting("ai_difficulty", saved_skill)
 	Progress.set_setting(OriginalArt.SETTING, saved_graphics)
 	Progress.set_setting("ceasefire_min", saved_ceasefire)
+	Progress.set_setting("fog_of_war", saved_fog)
 	main.queue_free()
 	await process_frame
 	_finish()
@@ -181,6 +203,10 @@ func _plate(text: String) -> SteelPlate:
 
 func _chip(index: int) -> Chip:
 	return _find(main, func(n: Node) -> bool: return n is Chip and n.get_meta("focus_key", "") == "quest-ai:%d" % index) as Chip
+
+
+func _fog_chip(index: int) -> Chip:
+	return _find(main, func(n: Node) -> bool: return n is Chip and n.get_meta("focus_key", "") == "quest-fog:%d" % index) as Chip
 
 
 func _ceasefire_chip(index: int) -> Chip:

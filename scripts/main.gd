@@ -75,6 +75,10 @@ var _maps: Array = []
 var _args := {}
 var _game: Game
 var _quest_tabletop: QuestTabletop
+## The headset's update (`QuestUpdater`), and the status line of the screen that shows it.
+var _quest_update: QuestUpdater
+var _update_status: Label
+var _update_message := ""
 var _ui := CanvasLayer.new()
 var _screen: Control
 var _backdrop: Node3D
@@ -110,6 +114,11 @@ var _pending_map: Dictionary = {}
 var _peer_name := ""
 ## Joining: the host's follow camera pick, for both players' views (`Game.camera_style`).
 var _host_camera := ""
+## Joining: the host's fog of war setting.
+var _host_fog := false
+## Hosting on Quest: the joining player still choosing a colour, and the match's colours while it starts.
+var _picking_peer := 0
+var _online_colors: Array = []
 ## Peers turned away in the version check, so the failed-check signal that follows says nothing more.
 var _auth_refused := {}
 ## The field radio while hosting or joining by code; null otherwise.
@@ -164,6 +173,13 @@ func _ready() -> void:
 		_quest_tabletop.set_eye_resolution(OriginalArt.wanted())
 		Audio.tabletop = true
 		Audio.warm_up()  # no title screen here to read the sounds behind
+		_quest_update = QuestUpdater.new()
+		_quest_update.process_mode = Node.PROCESS_MODE_ALWAYS
+		add_child(_quest_update)
+		_quest_update.checked.connect(_on_update_checked)
+		_quest_update.finished.connect(_on_update_finished)
+		if bool(Progress.setting(Updater.SETTING, true)) and DisplayServer.get_name() != "headless":
+			_quest_update.check()
 	if _args.has("prepare"):
 		_ui.free()  # never shown: no window, no game
 		get_tree().quit(Prepare.run(_args.get("game", "")))
@@ -736,6 +752,8 @@ var _title_heli: Node3D
 
 
 func _process(dt: float) -> void:
+	if is_instance_valid(_update_status) and _quest_update and _quest_update.busy():
+		_update_status.text = "Downloading… %d%%" % int(_quest_update.share() * 100.0)
 	if _backdrop_cam and _backdrop_cam.is_inside_tree():
 		_orbit += dt * 0.05
 		if is_instance_valid(_title_heli):
@@ -890,19 +908,21 @@ func _setup_match(mode: int) -> void:
 		var left := VBoxContainer.new()
 		left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		cols.add_child(left)
-		first_field = _team_column(left, 0, mode)
-		var right := VBoxContainer.new()
-		right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		right.add_theme_constant_override("separation", 0)
-		cols.add_child(right)
-		_keys_table(right)
+		var first_col := _team_column(left, 0, mode)
+		first_field = first_col
+		if not _quest_tabletop:  # the keys table is the keyboard's; the headset has its own Controls page
+			var right := VBoxContainer.new()
+			right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			right.add_theme_constant_override("separation", 0)
+			cols.add_child(right)
+			_keys_table(right)
 		if host:
 			_ceasefire_strip(MenuParts.anchor(MenuParts.SteelPanel.new(), 0.5, 1, 0.5, 1, -370, -208, 370, -138), true)
 	var bar := _plate_bar()
 	_plate(bar, "Back", back_to, "Back · to online" if host else "Back · to new game")
 	_plate(bar, "Controls", func() -> void:
 		_settings_back = func() -> void: _setup_match(mode)
-		_show_settings("controls"), "Controls · change the keys", 1)
+		_show_settings("controls"), "Controls" if _quest_tabletop else "Controls · change the keys", 1)
 	var go := _plate(bar, "Choose map", func() -> void: _choose_map(mode), "Choose map · on to the level selector", 7)
 	go.primary = true
 	if first_field:
@@ -949,7 +969,7 @@ func _team_column(parent: VBoxContainer, slot: int, mode: int) -> LineEdit:
 			parent.add_child(skill)
 	parent.add_child(MenuParts.caption("Team colour"))
 	parent.add_child(_swatches(slot))
-	if local and not cpu:
+	if local and not cpu and not _quest_tabletop:
 		parent.add_child(Kit.text("Keys: %s · %s" % [_keys_line(slot, ["forward", "left", "back", "right"]), _keys_line(slot, ["primary", "secondary", "tertiary"])], 14, Kit.TEXT_DIM))
 	return name_edit
 
@@ -1116,6 +1136,8 @@ func _choose_map(mode: int) -> void:
 		_level = levels[0]
 	_menu_screen()
 	var back := func() -> void: _setup_match(mode)
+	if _quest_tabletop and mode != Game.Mode.HOST:
+		_screen.set_meta("missions", mode)
 	if _quest_tabletop == null:
 		_screen.set_meta("back", back)  # Esc
 	elif mode == Game.Mode.VS_CPU:
@@ -1347,6 +1369,11 @@ func _choose_map(mode: int) -> void:
 	elif _level == CUSTOM_LEVEL:
 		note = "Maps you saved from the map editor."
 	info.add_child(Kit.text(note, 14, Kit.TEXT_DIM))
+	if _quest_tabletop:
+		info.add_child(_gap(10))
+		info.add_child(MenuParts.caption("Fog of war"))
+		info.add_child(MenuParts.chips(["Off", "On"], 1 if bool(Progress.setting("fog_of_war", false)) else 0,
+			func(i: int) -> void: Progress.set_setting("fog_of_war", i == 1), 16, "quest-fog"))
 	if _quest_tabletop and mode == Game.Mode.VS_CPU:
 		info.add_child(_gap(10))
 		info.add_child(MenuParts.caption("Computer skill"))
@@ -1371,6 +1398,8 @@ func _choose_map(mode: int) -> void:
 			elif mode == Game.Mode.VS_CPU:
 				_plate(bar, "Training", func() -> void: _choose_map(Game.Mode.SOLO), "Training · return to solo maps")
 			_plate(bar, "Online", _show_online, "Online · host or join another Quest")
+		if _quest_update and not _quest_update.release.is_empty() and not host:
+			_plate(bar, "Update", _show_quest_update, "Update · Open Fire %s is out" % _quest_update.release["version"])
 	var go := _plate(bar, "Host game" if host else "Start", func() -> void:
 		if _selected.is_empty():
 			return
@@ -1398,12 +1427,13 @@ func _choose_map(mode: int) -> void:
 			var kind := str(_selected.get("kind", ""))  # what the generator made of it
 			by.text = kind.left(1).to_upper() + kind.substr(1)
 		by.visible = by.text != ""
-		map_hint[0] = "%s · %s · ↑ ↓ map   ← → level   ↵ %s" % [level_name, _selected["name"], verb]
+		map_hint[0] = ("%s · %s" % [level_name, _selected["name"]]) if _quest_tabletop else "%s · %s · ↑ ↓ map   ← → level   ↵ %s" % [level_name, _selected["name"], verb]
 		bar.set_hint(map_hint[0])
 	# An option chip says what it sets while it has the focus; the map's own line comes back after.
 	for pair in option_chips:
 		var chip: Chip = pair[0]
-		chip.focus_entered.connect(func() -> void: bar.set_hint("%s   ← → choose   ↵ pick" % pair[1]))
+		var about: String = pair[1] if _quest_tabletop else "%s   ← → choose   ↵ pick" % pair[1]
+		chip.focus_entered.connect(func() -> void: bar.set_hint(about))
 		chip.focus_exited.connect(func() -> void: bar.set_hint(map_hint[0]))
 	for i in row_buttons.size():
 		var r: MenuParts.ListRow = row_buttons[i]
@@ -1669,7 +1699,7 @@ func _show_online() -> void:
 	radio.add_child(Kit.heading("Host a game", 24))
 	radio.add_child(Kit.text("You pick your side, the ceasefire and the map. The field radio then gives you a short code for the other player to type in.", 17))
 	radio.add_child(_gap(10))
-	radio.add_child(Kit.text("On the same network they'll find your game in their list, and without the internet you can give them this computer's address instead.", 15, Kit.TEXT_DIM))
+	radio.add_child(Kit.text("On the same network they'll find your game in their list, and without the internet you can give them this %s's address instead." % ("headset" if _quest_tabletop else "computer"), 15, Kit.TEXT_DIM))
 	_match_summary(parts[1], {})
 	var go := _plate(parts[2], "Host game", func() -> void: _setup_match(Game.Mode.HOST), "Host game · your side and the ceasefire, then the map")
 	go.primary = true
@@ -1737,7 +1767,8 @@ func _show_join() -> void:
 		else:
 			_set_status("Type the host's code, or an address on your network.", Kit.AMBER)
 	_plate(parts[2], "Connect", connect, "Connect · to the host's code or address").primary = true
-	(parts[2] as PlateBar).set_hint("Join game · type the code, or ↑ ↓ pick a game on your network · Enter connects")
+	(parts[2] as PlateBar).set_hint("Join game · type the code, or pick a game on your network" if _quest_tabletop
+		else "Join game · type the code, or ↑ ↓ pick a game on your network · Enter connects")
 	code.text_submitted.connect(func(_t: String) -> void: connect.call())
 	ip.text_submitted.connect(func(_t: String) -> void: connect.call())
 	_beacon = LanBeacon.new()
@@ -1815,7 +1846,8 @@ func _addresses(parent: VBoxContainer) -> void:
 		parent.add_child(MenuParts.figure(a, 24, MenuParts.NAME_TEXT))
 	parent.add_child(MenuParts.figure("port %d (UDP)" % PORT, 15, Kit.TEXT_DIM))
 	parent.add_child(_gap(14))
-	parent.add_child(Kit.text("Same network, or forward the port on your router for play over the internet. Let Open Fire through the firewall when asked.", 14, Kit.TEXT_DIM))
+	parent.add_child(Kit.text("Same network, or forward the port on your router for play over the internet."
+		+ ("" if _quest_tabletop else " Let Open Fire through the firewall when asked."), 14, Kit.TEXT_DIM))
 
 
 ## The match as hosted: map (once picked), you, your side's colour and the ceasefire.
@@ -1915,7 +1947,7 @@ func _show_settings(section: String = "") -> void:
 				bar.set_hint("Click a key, then press the new one · Esc cancels")
 		"screen":
 			_build_display(v)
-			bar.set_hint("Screen · F11 or Alt+Enter toggles fullscreen at any time")
+			bar.set_hint("Screen" if _quest_tabletop else "Screen · F11 or Alt+Enter toggles fullscreen at any time")
 		"startup":
 			_build_startup(v)
 			bar.set_hint("Startup · Open Fire %s" % _display_version())
@@ -2033,8 +2065,7 @@ func _handled() -> void:
 
 
 ## Screen settings: window mode, window size, 3D resolution, shadows, vsync, and the look: scenery, time of day, camera.
-func _build_display(v: VBoxContainer) -> void:
-	var root := get_tree().root
+func _build_window_settings(v: VBoxContainer, root: Window) -> void:
 	var mode_words := {"windowed": "Windowed", "fullscreen": "Fullscreen", "exclusive": "Exclusive"}
 	var pick_mode := func(i: int) -> void:
 		Display.set_mode(Display.MODES[i], root)
@@ -2055,6 +2086,12 @@ func _build_display(v: VBoxContainer) -> void:
 	UiTheme.style_field(sizes)
 	var scales := "Menus and the console scale with the window."
 	_setting(v, "Window size", sizes, ("Fullscreen uses the screen's own resolution; lower the 3D resolution for speed. " + scales) if sizes.disabled else scales)
+
+
+func _build_display(v: VBoxContainer) -> void:
+	var root := get_tree().root
+	if not _quest_tabletop:  # the headset has no window to set
+		_build_window_settings(v, root)
 	var nearest := 0
 	for i in Display.SCALES.size():
 		if absf(Display.SCALES[i] - Display.render_scale()) < absf(Display.SCALES[nearest] - Display.render_scale()):
@@ -2066,6 +2103,10 @@ func _build_display(v: VBoxContainer) -> void:
 		Display.SHADOWS.find(Display.shadows()), func(i: int) -> void: Display.set_shadows(Display.SHADOWS[i], root), 16, "shadows"),
 		"Medium and Low draw them more simply, Low without the shade in corners: for slower machines.")
 	_setting(v, "Vertical sync", _on_off(Display.vsync(), func(on: bool) -> void: Display.set_vsync(on, root), "vsync"))
+	if _quest_tabletop:
+		_setting(v, "Keep vehicle centered", _on_off(bool(Progress.setting(QuestTabletop.FOLLOW_SETTING, false)),
+			func(on: bool) -> void: Progress.set_setting(QuestTabletop.FOLLOW_SETTING, on), "follow"),
+			"Tabletop view: the map slides under your vehicle, without turning or resizing.")
 	# The graphics: the original's have one look, so the scenery and the time of day under them are Open Fire's own.
 	var original_art := OriginalArt.wanted()
 	var graphics := MenuParts.chips(["Open Fire", "Original"], 1 if original_art or _art_thread else 0, _pick_graphics, 16, "graphics")
@@ -2075,7 +2116,7 @@ func _build_display(v: VBoxContainer) -> void:
 	elif OriginalImport.art_state() == OriginalImport.Art.UNKNOWN:
 		graphics_tip = "Original can't be drawn from your Return Fire copy: its art is another version's."
 	elif OriginalImport.art_state() == OriginalImport.Art.LOCATE or _art_unread:
-		graphics_tip = "Original needs your Return Fire copy once more: press LOCATE in the launcher and pick it again."
+		graphics_tip = "Original needs your Return Fire copy once more." if _quest_tabletop else "Original needs your Return Fire copy once more: press LOCATE in the launcher and pick it again."
 	for c in graphics.get_children():
 		(c as BaseButton).disabled = _art_thread != null or OriginalImport.art_state() >= OriginalImport.Art.LOCATE
 	_setting(v, "Graphics", graphics, graphics_tip)
@@ -2144,7 +2185,61 @@ func _build_sound(v: VBoxContainer) -> void:
 	v.add_child(Kit.text("Takes effect from the next match.", 14, Kit.TEXT_DIM))
 
 
-## What happens on start: the intro (`Intro`), and whether the launcher looks for a newer release (`Updater`).
+func _set_update_message(text: String) -> void:
+	_update_message = text
+	if is_instance_valid(_update_status):
+		_update_status.text = text
+
+
+func _on_update_checked(release: Dictionary, error: String) -> void:
+	if error != "":
+		_set_update_message(error)
+	elif release.is_empty():
+		_set_update_message("You have the newest version (%s)." % _display_version())
+	else:
+		_set_update_message("Open Fire %s is out: press Update on the mission screen." % release["version"])
+		# Already on the mission list: rebuild it so the Update plate shows.
+		if not is_instance_valid(_game) and is_instance_valid(_screen) and _screen.has_meta("missions"):
+			_choose_map(int(_screen.get_meta("missions")))
+
+
+func _on_update_finished(why: String) -> void:
+	_set_update_message(why if why != "" else "Android's installer is open: choose Update there. If it says this app may not install unknown apps, allow it, then press Download and install again.")
+
+
+## The headset's newer release: its notes, and Download and install (Android asks the player to confirm).
+func _show_quest_update() -> void:
+	var release := _quest_update.release
+	var back := func() -> void: _choose_map(Game.Mode.SOLO)
+	_menu_screen()
+	_screen.set_meta("back", back)
+	var b := _bunker("Update")
+	b.content.add_child(MenuParts.line("Open Fire %s is out. You have %s." % [release["version"], _display_version()], 22))
+	b.content.add_child(_gap(8))
+	for note in release["notes"]:
+		var l := Kit.text(str(note), 16, Kit.TEXT)
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		b.content.add_child(l)
+	b.content.add_child(_gap(12))
+	var about := Kit.text("It downloads from GitHub, then Android asks you to confirm. Your game files and progress stay.", 14, Kit.TEXT_DIM)
+	about.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	b.content.add_child(about)
+	if not _quest_update.busy():
+		_update_message = ""
+	_update_status = Kit.text(_update_message, 16, Kit.TEXT)
+	_update_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	b.content.add_child(_update_status)
+	var bar := _plate_bar()
+	_plate(bar, "Back", back, "Back · to the missions")
+	var go := _plate(bar, "Download and install", func() -> void:
+		_set_update_message("Downloading…")
+		_quest_update.download(), "Download and install · then confirm in Android")
+	go.primary = true
+	_focus(go)
+
+
+## What happens on start: the intro (`Intro`), and whether the launcher looks for a newer release (`Updater`; in the
+## headset, `QuestUpdater`).
 func _build_startup(v: VBoxContainer) -> void:
 	# The intro plays between the launcher and the title. A copy read before there was one lacks it.
 	var intro := MenuParts.chips(["Play", "Skip"], 1 if bool(Progress.setting(Intro.SKIP_SETTING, false)) else 0,
@@ -2152,14 +2247,27 @@ func _build_startup(v: VBoxContainer) -> void:
 	if not Intro.available():
 		for c in intro.get_children():
 			(c as BaseButton).disabled = true
-	_setting(v, "Intro", intro, "The original's logos and title film, when the game starts. Any key skips them too.")
+	_setting(v, "Intro", intro, "The original's logos and title film, when the game starts." + ("" if _quest_tabletop else " Any key skips them too."))
 	_setting(v, "Version", MenuParts.line(_display_version(), 19))
 	_setting(v, "Check for updates", _on_off(bool(Progress.setting(Updater.SETTING, true)),
 		func(on: bool) -> void: Progress.set_setting(Updater.SETTING, on), "check_updates"),
-		"When the launcher opens, ask GitHub whether a newer Open Fire is out.")
+		"When Open Fire starts, ask GitHub whether a newer version is out." if _quest_tabletop else "When the launcher opens, ask GitHub whether a newer Open Fire is out.")
+	if _quest_update:
+		var now := Chip.new("Check now", 16)
+		now.toggle_mode = false
+		MenuParts.named(now, "Check now")
+		now.pressed.connect(func() -> void:
+			_set_update_message("Checking…")
+			_quest_update.check())
+		_setting(v, "Update", now, "Ask GitHub now.")
 	v.add_child(_gap(12))
 	if not Intro.available():
-		v.add_child(Kit.text("The intro isn't among the files read from your copy. Press LOCATE in the launcher and pick the copy again to bring it in.", 14, Kit.TEXT_DIM))
+		var locate := "The intro isn't among the files read from your copy." if _quest_tabletop else "The intro isn't among the files read from your copy. Press LOCATE in the launcher and pick the copy again to bring it in."
+		v.add_child(Kit.text(locate, 14, Kit.TEXT_DIM))
+	if _quest_update:
+		_update_status = Kit.text(_update_message, 14, Kit.TEXT_DIM)
+		v.add_child(_update_status)
+		return
 	var note := "When the launcher opens, it asks GitHub whether a newer Open Fire is out, and offers to put it in. Nothing about you or your games is sent."
 	if OS.get_environment("RECOMPLAUNCHER") != "":
 		note = "Recomp Launcher keeps this copy up to date, so the game doesn't check by itself."
@@ -2219,7 +2327,7 @@ func _start(entry: Dictionary, mode: int) -> bool:
 	if mode == Game.Mode.SOLO:
 		TeamPalette.use(TeamPalette.training())
 	elif mode != Game.Mode.CLIENT:
-		TeamPalette.use(TeamPalette.saved())
+		TeamPalette.use(_online_colors if mode == Game.Mode.HOST and _online_colors.size() == 2 else TeamPalette.saved())
 	_use_look()
 	_game = Game.new()
 	_game.name = "Game"
@@ -2237,6 +2345,7 @@ func _start(entry: Dictionary, mode: int) -> bool:
 	_game.ai_difficulty = AI_LEVELS.find(_args["ai"]) if _args.has("ai") and _args["ai"] in AI_LEVELS else clampi(int(Progress.setting("ai_difficulty", 1)), 0, 2)
 	if _args.get("autoplay", "true") != "true":
 		_game.autoplay_mode = _args["autoplay"]
+	_game.fog_of_war = _host_fog if mode == Game.Mode.CLIENT else bool(Progress.setting("fog_of_war", false))
 	if mode in [Game.Mode.HOTSEAT, Game.Mode.VS_CPU, Game.Mode.HOST]:
 		_game.ceasefire_sec = 60.0 * float(_args.get("ceasefire", Progress.setting("ceasefire_min", 0)))
 	add_child(_game)
@@ -2440,6 +2549,7 @@ func _close_peer() -> void:
 ## network.
 func _host(entry: Dictionary) -> void:
 	_close_peer()
+	_picking_peer = 0
 	_pending_map = entry
 	var parts := _online_frame(0, "Setup", _show_online)
 	var radio: VBoxContainer = parts[0]
@@ -2484,7 +2594,8 @@ func _host(entry: Dictionary) -> void:
 		_host_box.add_child(_gap(18))
 		_host_box.add_child(Kit.text("Same network? They'll find you under GAMES ON YOUR NETWORK.", 14, Kit.TEXT_DIM))
 		copy.set_disabled_state(false)
-		bar.set_hint("Host game · C copies the code · the match starts as soon as the other player is in")
+		bar.set_hint("Host game · the match starts as soon as the other player is in" if _quest_tabletop
+			else "Host game · C copies the code · the match starts as soon as the other player is in")
 		_set_status("Waiting for a player…", Kit.AMBER)
 		_announce(entry, code))
 	_radio.failed.connect(func(why: String, _detail: Dictionary) -> void:
@@ -2662,17 +2773,86 @@ func _map_bytes(entry: Dictionary) -> PackedByteArray:
 func _on_peer_connected(id: int) -> void:
 	if not multiplayer.is_server() or _pending_map.is_empty():
 		return
+	if _quest_tabletop:
+		# Quest: the joining player picks their team colour first, every time (`net_color` starts the match).
+		_picking_peer = id
+		rpc_id(id, "net_pick_color", TeamPalette.saved()[0])
+		_set_status("A player joined. Waiting for them to choose a colour…", Kit.AMBER)
+		return
+	_begin_online(id, TeamPalette.saved())
+
+
+func _begin_online(id: int, colors: Array) -> void:
 	var bytes := _map_bytes(_pending_map)
 	var payload := OnlineMatch.quest_payload(_pending_map, bytes) if _quest_tabletop else OnlineMatch.payload(_pending_map, bytes)
-	rpc_id(id, "net_begin", payload, Progress.player_name(0), TeamPalette.saved(), FollowCamera.style_wanted())
+	payload["fog_of_war"] = bool(Progress.setting("fog_of_war", false))
+	rpc_id(id, "net_begin", payload, Progress.player_name(0), colors, FollowCamera.style_wanted())
 	_stop_radio()
+	_online_colors = colors
 	_start(_pending_map, Game.Mode.HOST)
+	_online_colors = []
 	_pending_map = {}
 
 
-func _on_peer_disconnected(_id: int) -> void:
-	if multiplayer.is_server():
-		_back_to_menu("The other player left the game.")
+func _on_peer_disconnected(id: int) -> void:
+	if not multiplayer.is_server():
+		return
+	if _game == null and id == _picking_peer:
+		_picking_peer = 0
+		_set_status("Waiting for a player…", Kit.AMBER)
+		return
+	_back_to_menu("The other player left the game.")
+
+
+## Quest guest: choose a team colour; the host's is greyed out.
+@rpc("authority", "call_remote", "reliable")
+func net_pick_color(host_color: int) -> void:
+	var parts := _online_frame(1, "Setup", _show_online)
+	var radio: VBoxContainer = parts[0]
+	radio.add_child(Kit.heading("Choose your team colour", 24))
+	radio.add_child(_gap(10))
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	for i in TeamPalette.PRESETS.size():
+		var preset: Dictionary = TeamPalette.PRESETS[i]
+		var c := Chip.new("", 16)
+		c.swatch = (preset["paint"] as Color).lightened(0.15)
+		c.custom_minimum_size = Vector2(52, 52)
+		c.toggle_mode = false
+		c.tooltip_text = str(preset["name"])
+		MenuParts.named(c, str(preset["name"]))
+		if i == host_color:
+			c.disabled = true
+			c.focus_mode = Control.FOCUS_NONE
+			c.tooltip_text = "%s · taken by the host" % preset["name"]
+		c.pressed.connect(func() -> void:
+			for other in row.get_children():
+				(other as Button).disabled = true
+			_set_status("Waiting for the host…", Kit.GREEN_OK)
+			rpc_id(1, "net_color", i))
+		row.add_child(c)
+	radio.add_child(row)
+	radio.add_child(_gap(10))
+	_status = Kit.text("", 18, Kit.TEXT)
+	radio.add_child(_status)
+	_status_lamp = null
+	for c in row.get_children():
+		if not (c as Button).disabled:
+			_focus(c)
+			break
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func net_color(color: int) -> void:
+	var id := multiplayer.get_remote_sender_id()
+	if not multiplayer.is_server() or _game != null or _pending_map.is_empty() or id != _picking_peer:
+		return
+	var host_color: int = TeamPalette.saved()[0]
+	if color == host_color or color < 0 or color >= TeamPalette.PRESETS.size():
+		rpc_id(id, "net_pick_color", host_color)
+		return
+	_picking_peer = 0
+	_begin_online(id, [host_color, color])
 
 
 ## The host's match: its map (`OnlineMatch.payload`), name, team colours and follow camera (for both players).
@@ -2680,6 +2860,7 @@ func _on_peer_disconnected(_id: int) -> void:
 func net_begin(info: Dictionary, host_name: String = "", colors: Array = [], camera: String = "") -> void:
 	_peer_name = host_name
 	_host_camera = camera
+	_host_fog = bool(info.get("fog_of_war", false))
 	TeamPalette.use(colors)
 	var entry := OnlineMatch.entry_from(info)
 	if not entry.is_empty() and not entry.has("rfm"):
@@ -2689,7 +2870,7 @@ func net_begin(info: Dictionary, host_name: String = "", colors: Array = [], cam
 		_back_to_menu("The host's map (%s) didn't come through whole." % info.get("name", info.get("id", "")))
 		return
 	if info.has("local_map_sha256") and OnlineMatch.sha256(_map_bytes(entry)) != str(info["local_map_sha256"]):
-		_back_to_menu("This match requires the same PC map imported on both Quests. No game files are transferred.")
+		_back_to_menu("This match requires the same map imported on both Quests. No game files are transferred.")
 		return
 	if int(info.get("level", 0)) == CUSTOM_LEVEL and info.has("map"):
 		OnlineMatch.keep(info["map"], str(entry["name"]), host_name, MapEditor.user_dir())

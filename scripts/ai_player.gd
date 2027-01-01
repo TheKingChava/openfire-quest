@@ -491,7 +491,7 @@ func _enemy() -> Vehicle:
 
 
 func _quest_fog_enabled() -> bool:
-	return game.quest_controls != null and game.mode == Game.Mode.VS_CPU
+	return game.quest_controls != null and game.mode == Game.Mode.VS_CPU and game.fog_of_war
 
 
 func _knows_position(at: Vector2) -> bool:
