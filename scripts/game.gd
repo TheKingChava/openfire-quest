@@ -162,6 +162,7 @@ var local_slot := 1
 var peer_slots := {}
 ## Seat IDs remain distinct; teammates share ownership and the same palette pick.
 var player_teams: Array = []
+var war: WarRuntime
 
 
 func team_match() -> bool:
@@ -199,6 +200,11 @@ var _camera_sent := ""
 var _ui := CanvasLayer.new()
 var _frame := 0
 var _client_snapshot: Dictionary = {}
+var _war_chunks := {}
+var _war_chunk_frame := -1
+var _war_chunk_count := 0
+var _war_chunk_raw_size := 0
+const WAR_SNAPSHOT_CHUNK := 900
 ## Guest: how many snapshots have come, and how many of them `_client_frame` has taken up.
 var _snapshots := 0
 var _snapshots_seen := 0
@@ -249,6 +255,12 @@ func _init() -> void:
 func start(entry: Dictionary, p_mode: int = Mode.SOLO) -> bool:
 	mode = p_mode as Mode
 	map_entry = entry
+	if entry.has("war"):
+		war = WarRuntime.new()
+		if not entry["war"] is Dictionary or not war.configure(self, entry["war"]):
+			return false
+		if mode != Mode.CLIENT:
+			local_slot = 0
 	# A map from the editor arrives already loaded (`rfm`); the rest are files in `GamePaths`' maps folder.
 	rfm = entry["rfm"] if entry.has("rfm") else GamePaths.load_map(str(entry.get("path", "")))
 	if rfm == null:
@@ -283,6 +295,9 @@ func start(entry: Dictionary, p_mode: int = Mode.SOLO) -> bool:
 	projectiles.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_ON  # moves in the physics tick
 	add_child(projectiles)
 	projectiles.setup(world, fx)
+	projectiles.friendly_fire = war == null
+	if war and mode != Mode.CLIENT:
+		projectiles.nearby_vehicles = war.nearby_round
 	turrets.name = "Turrets"
 	turrets.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_ON  # moves in the physics tick
 	add_child(turrets)
@@ -321,6 +336,9 @@ func start(entry: Dictionary, p_mode: int = Mode.SOLO) -> bool:
 	var n_seats := 1 if mode == Mode.SOLO else 2
 	if mode in [Mode.HOST, Mode.CLIENT]:
 		n_seats = world.bunkers.size()
+	if war:
+		war.setup()
+		n_seats = 0
 	for i in n_seats:
 		var seat := Seat.new()
 		seat.slot = i
@@ -342,7 +360,7 @@ func start(entry: Dictionary, p_mode: int = Mode.SOLO) -> bool:
 		seat.gamepad = i if mode == Mode.HOTSEAT else 0  # solo/online: controller 1; hotseat: one controller each
 		seats.append(seat)
 
-	for team in world.flag_buildings.size():
+	for team in (0 if war else world.flag_buildings.size()):
 		var flag := {"building": Vector2i(-1, -1), "state": "none", "pos": Vector2.ZERO, "carrier": -1, "node": _make_flag(team), "frame": 0.0, "relocations": 0, "seen": {}, "water_sec": 0.0, "last_dry": Vector2.INF}
 		var candidates: Array = world.flag_buildings[team]
 		# Decoys (`updateFlagDecoys`): the flag may move to another house up to ⌊houses / 2⌋ times.
@@ -357,12 +375,16 @@ func start(entry: Dictionary, p_mode: int = Mode.SOLO) -> bool:
 		flags.append(flag)
 
 	_build_views()
+	if war:
+		for seat in seats:
+			if seat.view:
+				war.add_picker(seat)
 	_build_quest_ceasefire()
 	if quest_controls and mode in [Mode.SOLO, Mode.HOTSEAT, Mode.VS_CPU, Mode.HOST, Mode.CLIENT] and TABLETOP_FOG and fog_of_war:
 		_add_fog()
 	set_daylight(Daylight.wanted())
 	_build_snow()
-	if mode == Mode.VS_CPU:
+	if mode == Mode.VS_CPU and war == null:
 		seats[1].ai = AiPlayer.new(self, seats[1], ai_difficulty)
 		seats[1].ai.prepare()
 	_prepare_models()
@@ -392,7 +414,7 @@ func start(entry: Dictionary, p_mode: int = Mode.SOLO) -> bool:
 		if _counts_for_achievements(team):
 			Achievements.add_stat("mine_kills"))
 	for seat in seats:
-		_enter_pool(seat, "Find the enemy flag. Bring it home in the jeep.")
+		_enter_pool(seat, "Choose a spawn, then a vehicle." if war else "Find the enemy flag. Bring it home in the jeep.")
 	# Fade in from black.
 	var fade := ColorRect.new()
 	fade.color = Color.BLACK
@@ -408,7 +430,11 @@ func start(entry: Dictionary, p_mode: int = Mode.SOLO) -> bool:
 ## What a first deploy, hit or mine would otherwise make in the middle of play: each side's vehicle models, the materials
 ## they show, and the Original graphics' shaders if they were picked after the title built the rest (`ShaderWarmup`).
 func _prepare_models() -> void:
+	var prepared := {}
 	for seat in seats:
+		if prepared.has(seat.team):
+			continue
+		prepared[seat.team] = true
 		for kind in KINDS:
 			if OriginalArt.in_use():
 				Models.vehicle(kind, seat.team).free()
@@ -607,7 +633,7 @@ func _add_fog() -> void:
 
 
 func _enter_pool(seat: Seat, msg: String) -> void:
-	if team_match() and seat.fleet_reserved:
+	if (team_match() or war != null) and seat.fleet_reserved:
 		if seat.vehicle and not seat.vehicle.is_destroyed():
 			seat.lives[seat.vehicle.kind] += 1
 		seat.fleet_reserved = false
@@ -620,14 +646,16 @@ func _enter_pool(seat: Seat, msg: String) -> void:
 	if seat.lives.get(KINDS[seat.sel], 0) <= 0:
 		_cycle(seat, 1)
 	if mode != Mode.CLIENT and _no_lives_left(seat):
-		if team_match():
+		if war:
+			war.check_win()
+		elif team_match():
 			_check_team_loss(seat)
 		elif seats.size() <= 2:
 			_win_reason = "vehicles"
 			_win(1 - seat.team)
 		else:
 			_eliminate(seat, "Out of vehicles: you are out of the match.")
-		if not team_match() or result >= 0:
+		if (not team_match() and war == null) or result >= 0:
 			return
 	if seat.view:
 		seat.view.show_pool(seat.lives, seat.sel, msg)
@@ -669,6 +697,11 @@ func drop_player(slot: int) -> void:
 	if result >= 0 or slot < 0 or slot >= seats.size():
 		return
 	var seat := seats[slot]
+	if war:
+		war.rules.roster[slot]["bot"] = true
+		seat.suspended = false
+		seat.ai = WarAi.new(self, seat)
+		return
 	_release_flag(seat)
 	if seat.vehicle:
 		seat.vehicle.queue_free()
@@ -738,6 +771,11 @@ func pool_action(seat: Seat, action: String, arg: int = 0) -> void:
 	if mode == Mode.CLIENT:
 		rpc_id(1, "net_pool", action, arg, online_round)
 		return
+	if action == "spawn" and war:
+		war.select(seat, arg)
+		return
+	if action == "pick" and (arg < 0 or arg >= KINDS.size()):
+		return
 	match action:
 		"up", "down", "left", "right":
 			_move_bay(seat, action)
@@ -763,7 +801,11 @@ func _begin_launch(seat: Seat, kind: String) -> void:
 	if seat.lives.get(kind, 0) <= 0 or not seat.has_pad:
 		_sfx_seat(seat, "OUTAMMO")
 		return
-	if team_match():
+	if war:
+		if not war.reserve(seat, kind):
+			_sfx_seat(seat, "OUTAMMO")
+			return
+	elif team_match():
 		seat.lives[kind] -= 1
 		seat.fleet_reserved = true
 	seat.state = State.LAUNCHING
@@ -776,9 +818,11 @@ func _begin_launch(seat: Seat, kind: String) -> void:
 func deploy(seat: Seat, kind: String) -> void:
 	if _shared_pad_busy(seat):
 		seat.pool_msg = "Your deployment pad is occupied. Wait until it is clear."
-		if team_match() and seat.fleet_reserved:
+		if (team_match() or war != null) and seat.fleet_reserved:
 			seat.lives[seat.launch_kind] += 1
 			seat.fleet_reserved = false
+			if war:
+				war.rules.release(seat.slot)
 		seat.state = State.POOL
 		seat.pool_light = 0
 		if seat.view:
@@ -789,7 +833,11 @@ func deploy(seat: Seat, kind: String) -> void:
 		_sfx_seat(seat, "OUTAMMO")
 		seat.state = State.POOL
 		return
-	if team_match() and not seat.fleet_reserved:
+	if war and not seat.fleet_reserved:
+		if not war.reserve(seat, kind):
+			seat.state = State.POOL
+			return
+	elif team_match() and not seat.fleet_reserved:
 		seat.lives[kind] -= 1
 		seat.fleet_reserved = true
 	seat.launch_kind = kind
@@ -818,6 +866,9 @@ func deploy(seat: Seat, kind: String) -> void:
 
 
 func _shared_pad_busy(seat: Seat) -> bool:
+	if war:
+		var point: int = war.picks[seat.slot]
+		return point >= 0 and not war.clear_at(seat, point)
 	if not team_match():
 		return false
 	for other in seats:
@@ -838,6 +889,9 @@ func _spawn_vehicle(seat: Seat, kind: String) -> Vehicle:
 	v.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_ON  # drawn between physics ticks (`Main`)
 	add_child(v)
 	v.setup(kind, seat.team, world, vehicle_stats[kind], seat.pad)
+	if war and mode != Mode.CLIENT:
+		v.nearby_bodies = war.nearby_body
+		war.track(v, seat.slot)
 	v.remote = mode == Mode.CLIENT
 	if seat.view:
 		v.hit.connect(func(amount: float) -> void:
@@ -1005,6 +1059,8 @@ func _autopilot(seat: Seat) -> Dictionary:
 
 
 func _physics_process(dt: float) -> void:
+	if war and mode == Mode.HOST and not net_ready:
+		return
 	_frame += 1
 	world.tick()  # the guest too: it runs the wall records of the stage changes the host sends (`MapWorld.tick`)
 	_release_late()
@@ -1015,11 +1071,15 @@ func _physics_process(dt: float) -> void:
 		return
 	_age_wrecks(dt)
 	_tick_ceasefire(dt)
+	if war:
+		war.tick()
 	var all: Array = []
 	for seat in seats:
 		if seat.vehicle and not seat.vehicle.drowned:
 			all.append(seat.vehicle)
 	all.append_array(wrecks)
+	if war:
+		war.rebuild_space(all)
 	for seat in seats:
 		if seat.state == State.POOL:
 			seat.pool_light = mini(seat.pool_light + MotorPool.LIGHT_STEP, MotorPool.LIT)
@@ -1062,6 +1122,8 @@ func _physics_process(dt: float) -> void:
 				seat.view.fade_out()
 			if seat.lower_tick >= LOWER_POOL_TICK:
 				_enter_pool(seat, "Back in the bunker.")
+		if war and is_instance_valid(v):
+			war.track(v)
 	_update_flags()
 	var alive: Array = []
 	for seat in seats:
@@ -1080,8 +1142,7 @@ func _physics_process(dt: float) -> void:
 	hazards.vehicles = alive
 	_update_views()
 	if mode == Mode.HOST and net_ready and _frame % SNAPSHOT_EVERY == 0:
-		var raw := var_to_bytes(_snapshot())
-		_to_client("net_snapshot", [raw.compress(FileAccess.COMPRESSION_ZSTD), raw.size()])
+		_send_snapshot()
 	if mode == Mode.HOST and net_ready and FollowCamera.style_wanted() != _camera_sent:
 		_camera_sent = FollowCamera.style_wanted()
 		_to_client("net_camera", [_camera_sent])
@@ -1092,9 +1153,25 @@ func _physics_process(dt: float) -> void:
 const BUNKER_ACTIVATION_HALF := MapWorld.TILE
 
 
+func _send_snapshot() -> void:
+	var raw := var_to_bytes(_snapshot())
+	var packed := raw.compress(FileAccess.COMPRESSION_ZSTD)
+	if war == null or packed.size() <= WAR_SNAPSHOT_CHUNK:
+		_to_client("net_snapshot", [packed, raw.size()])
+		return
+	# Keep each War datagram below ENet's MTU; incomplete frames never replace a whole snapshot.
+	var count := ceili(float(packed.size()) / WAR_SNAPSHOT_CHUNK)
+	for i in count:
+		var part := {"f": _frame, "n": count, "i": i, "r": raw.size(),
+			"p": packed.slice(i * WAR_SNAPSHOT_CHUNK, (i + 1) * WAR_SNAPSHOT_CHUNK)}
+		_to_client("net_snapshot", [var_to_bytes(part), 0])
+
+
 func _check_bunker(seat: Seat, _dt: float) -> void:
 	var v := seat.vehicle
-	if v.kind == "jeep" and v.carrying_flag:
+	if war and war.check_home(seat):
+		return
+	if war == null and v.kind == "jeep" and v.carrying_flag:
 		if absf(v.x - seat.pad.x) + v.radius <= BUNKER_ACTIVATION_HALF and absf(v.z - seat.pad.y) + v.radius <= BUNKER_ACTIVATION_HALF:
 			_sfx_seat(seat, "DING")
 			_win(seat.team)
@@ -1143,7 +1220,7 @@ func _can_go_down(seat: Seat) -> bool:
 ## Down the lift (`sub_438040`): the original starts the Raise record and stops it in the same call, so it is silent.
 func _return_to_pool(seat: Seat) -> void:
 	var v := seat.vehicle
-	if v.kind == "jeep" and v.carrying_flag:
+	if war == null and v.kind == "jeep" and v.carrying_flag:
 		_win(seat.team)
 		return
 	_release_flag(seat)  # our own flag goes back into a flag house
@@ -1243,7 +1320,7 @@ const DEATH_RECORD := {"tank": "deathTank", "helicopter": "deathTank", "jeep": "
 
 
 func _on_destroyed(v: Vehicle, seat: Seat) -> void:
-	if team_match() and seat.fleet_reserved:
+	if (team_match() or war != null) and seat.fleet_reserved:
 		seat.fleet_reserved = false
 	else:
 		seat.lives[v.kind] = maxi(0, seat.lives[v.kind] - 1)
@@ -1313,6 +1390,9 @@ func _on_cell_changed(col: int, row: int) -> void:
 	if mode == Mode.HOST and net_ready:
 		_to_client("net_cell", [col, row, world.cell_stage(col, row), world.crushed(col, row)])
 	_play_destruction(col, row)
+	if war:
+		war.cell_changed(Vector2i(col, row))
+		return
 	for team in flags.size():
 		var flag := flags[team]
 		# First damage to any of this team's flag houses: if it is the real one and moves remain, the flag slips
@@ -1373,6 +1453,9 @@ func _release_flag(seat: Seat) -> void:
 	var v := seat.vehicle
 	if v == null:
 		return
+	if war:
+		war.release_flag(seat)
+		return
 	for team in flags.size():
 		var flag := flags[team]
 		if flag["state"] != "carried" or flag["carrier"] != seat.slot:
@@ -1409,6 +1492,9 @@ func flag_meets_round(from: Vector3, to: Vector3) -> bool:
 
 ## Original `sub_419280` (web `rehideFlag`): hide `team`'s flag in a random intact flag house, any of them if none is.
 func _rehide_flag(team: int) -> void:
+	if war:
+		war.rehide(team)
+		return
 	var all: Array = world.flag_buildings[team]
 	var intact := all.filter(func(c: Vector2i) -> bool: return world.cell_stage(c.x, c.y) == MapWorld.Stage.INTACT)
 	var pool := intact if not intact.is_empty() else all
@@ -1517,6 +1603,9 @@ func _nearest_shore(at: Vector2) -> Vector2:
 
 
 func _update_flags() -> void:
+	if war:
+		war.update_flags()
+		return
 	_drift_flags(get_physics_process_delta_time())
 	# The jeep's third button drops a carried flag where it stands.
 	for seat in seats:
@@ -1623,7 +1712,7 @@ func _place_original_flags() -> void:
 			flag["frame"] = 0.0  # it starts over
 			continue
 		flag["frame"] = OriginalSprites.flag_step(flag["frame"], v == null or v.drive_speed > 0.0)
-		node.mesh = OriginalSprites.flag(team, int(flag["frame"]), v != null)
+		node.mesh = OriginalSprites.flag(int(flag.get("owner", team)), int(flag["frame"]), v != null)
 		if v == null:
 			node.transform = Transform3D(Basis.IDENTITY, MapWorld.to_3d(flag["pos"].x, flag["pos"].y, 0.0))
 			continue
@@ -1715,7 +1804,7 @@ func _make_flag(team: int) -> Node3D:
 func _remake_flag(team: int) -> void:
 	var flag := flags[team]
 	var old := flag["node"] as Node3D
-	var node := _make_flag(team)
+	var node := _make_flag(int(flag.get("owner", team)))
 	node.position = old.position
 	# The original's picture lies along +z, Open Fire's cloth along +x.
 	node.rotation.y = old.rotation.y + PI / 2 * (int(node is MeshInstance3D) - int(old is MeshInstance3D))
@@ -1942,8 +2031,15 @@ func _update_views() -> void:
 	_update_quest_ceasefire()
 	_tick_trails(get_physics_process_delta_time())
 	_update_gates()
+	var war_pads := {}
 	for seat in seats:
 		if seat.has_pad:
+			if war:
+				var point: int = war.picks[seat.slot]
+				var owner: int = war.rules.points[seat.team][point]["unit"] if point >= 0 else -1
+				if (owner >= 0 and owner != seat.slot) or war_pads.has(seat.pad):
+					continue
+				war_pads[seat.pad] = true
 			# Lit while a fire button would take the vehicle down, so never on the lift: the original draws its deck
 			# and hatch halves in the one dark shade (cels 829 / 830 and 822–825).
 			var lit := _can_go_down(seat) or (seat.vehicle != null and seat.vehicle.is_landing() and seat.state == State.DRIVING)
@@ -1976,7 +2072,11 @@ func _update_views() -> void:
 		for team in flags.size():
 			var flag := flags[team]
 			if flag["state"] == "ground":
-				m.append({"pos": flag["pos"], "type": "flag", "team": team, "own": same_team(team, seat.team)})
+				var owner: int = flag.get("owner", team)
+				m.append({"pos": flag["pos"], "type": "flag", "team": owner, "own": same_team(owner, seat.team)})
+		if war:
+			for team in 2:
+				m.append({"pos": war.layout["home"][team], "type": "bunker", "team": team})
 		for other in seats:
 			if other.vehicle and not other.vehicle.is_destroyed() and (other == seat or seats.size() > 1):
 				m.append({"pos": Vector2(other.vehicle.x, other.vehicle.z), "type": "heli" if other.vehicle.kind == "helicopter" else "vehicle", "team": other.team})
@@ -2002,7 +2102,8 @@ func _update_views() -> void:
 	_hold_loops(result < 0)
 	if _fog:
 		for seat in seats:
-			if (seat.local or (team_match() and same_team(seat.team, 0 if mode == Mode.HOST else local_slot))) and seat.vehicle and not seat.vehicle.is_destroyed():
+			var local_team := seats[local_slot].team if war else (0 if mode == Mode.HOST else local_slot)
+			if (seat.local or ((team_match() or war != null) and same_team(seat.team, local_team))) and seat.vehicle and not seat.vehicle.is_destroyed():
 				_fog.reveal(Vector2(seat.vehicle.x, seat.vehicle.z),
 					FogOfWar.HELI_SIGHT_RADIUS if seat.vehicle.kind == "helicopter" else FogOfWar.SIGHT_RADIUS, seat.slot)
 
@@ -2262,7 +2363,7 @@ func _enemy_flag(seat: Seat, exposed := false) -> Dictionary:
 	var best := {}
 	for team in flags.size():
 		var flag := flags[team]
-		if same_team(team, seat.team) or flag["state"] == "none":
+		if same_team(int(flag.get("owner", team)), seat.team) or flag["state"] == "none":
 			continue
 		if exposed and (flag["state"] != "ground" or (_fog and _fog.private_online and not _fog.is_explored(flag["pos"]))):
 			continue
@@ -2312,7 +2413,7 @@ func _sfx_seat(seat: Seat, name_: String) -> void:
 ## it could be built to be trivial), nor a random one set to be easier than the usual (light defences or a large
 ## fleet: `MapGenerator.eased`; its id says so, here and on an online guest's side).
 static func medals_count(id: String) -> bool:
-	if id.begins_with("custom:"):
+	if id.begins_with("custom:") or id.begins_with("war:"):
 		return false
 	if id.begins_with("random:"):
 		return not MapGenerator.eased(MapGenerator.options_from(id.split(":").slice(2)))
@@ -2324,7 +2425,7 @@ static func medals_count(id: String) -> bool:
 ## no best times.
 func _unlisted_map() -> bool:
 	var id := str(map_entry.get("id", ""))
-	return id.begins_with("random:") or id.begins_with("custom:")
+	return id.begins_with("random:") or id.begins_with("custom:") or id.begins_with("war:")
 
 
 func _counts_for_achievements(team: int) -> bool:
@@ -2360,12 +2461,29 @@ func _win(team: int) -> void:
 		subtitle = ("%s brought the enemy flag to its shared base." % team_title(team)) if _win_reason == "flag" else ("%s wins: the other team cannot continue." % team_title(team))
 	if mode == Mode.SOLO:
 		subtitle = "You brought the enemy flag home." if won_locally else "You ran out of vehicles."
+	if war:
+		subtitle = "%s wins: %s." % [WarRuntime.title(team),
+			{"flag": "an enemy flag returned home", "objectives": "all three enemy flag buildings destroyed",
+			"vehicles": "the enemy's field units and reserve exhausted"}[_win_reason]]
 	var rows: Array = []
 	for seat in seats:
 		var who := seat.name if mode == Mode.SOLO else ("%s (%s)" % [seat.name, TeamPalette.team_name(seat.team)])
 		if team_match():
 			who += " · " + team_title(seat.team)
 		rows.append({"name": who, "color": TeamPalette.ui(seat.team), "lost": seat.lost, "structures": seat.structures})
+	if war:
+		rows.clear()
+		for seat in seats:
+			if not war.rules.roster[seat.slot]["bot"]:
+				rows.append({"name": seat.name, "color": TeamPalette.ui(seat.team), "lost": seat.lost, "structures": seat.structures})
+		for side in 2:
+			var lost := 0
+			var structures := 0
+			for seat in seats:
+				if seat.team == side and war.rules.roster[seat.slot]["bot"]:
+					lost += seat.lost
+					structures += seat.structures
+			rows.append({"name": WarRuntime.title(side) + " bots", "color": TeamPalette.ui(side), "lost": lost, "structures": structures})
 	var minutes := _match_time / 60.0
 	# Best times (`playerProgress.ts`): only a flag win by someone at this screen in solo, computer or hotseat play.
 	var new_best := false
@@ -2392,10 +2510,10 @@ func _win(team: int) -> void:
 		var victory := won_locally or mode == Mode.HOTSEAT
 		end.banner_team = team if victory else 1 - team
 		if not victory and seats.size() > 2:
-			end.banner_team = local_slot if mode == Mode.CLIENT else 0
+			end.banner_team = seats[local_slot].team if war else (local_slot if mode == Mode.CLIENT else 0)
 		end.defeat = not victory
 		end.medals = Achievements.match_unlocks()
-		end.hall_of_fame_offered = not hall_of_fame_requested.get_connections().is_empty()
+		end.hall_of_fame_offered = war == null and not hall_of_fame_requested.get_connections().is_empty()
 		end.online_match = mode in [Mode.HOST, Mode.CLIENT]
 		add_child(end)
 		# After a local win, Continue (the default) goes on to the map selector with the next map picked.
@@ -2404,7 +2522,7 @@ func _win(team: int) -> void:
 		end.continued.connect(func() -> void: continue_requested.emit())
 		end.hall_of_fame.connect(func() -> void: hall_of_fame_requested.emit())
 	# A flag win by someone at this screen plays the level's victory film first (defeat shows the result only).
-	if (won_locally or mode == Mode.HOTSEAT) and _win_reason == "flag" and VictoryClip.available(rfm.difficulty):
+	if war == null and (won_locally or mode == Mode.HOTSEAT) and _win_reason == "flag" and VictoryClip.available(rfm.difficulty):
 		audio.music("")
 		var clip := VictoryClip.new()
 		add_child(clip)
@@ -2481,11 +2599,14 @@ func _snapshot() -> Dictionary:
 		var vstate: Variant = null  # no vehicle → null (an if, not a ternary: Dictionary and null don't mix)
 		if seat.vehicle:
 			vstate = seat.vehicle.get_state()
-		s.append({"st": seat.state, "l": seat.lives.duplicate(), "fr": seat.fleet_reserved, "sel": seat.sel, "msg": seat.pool_msg, "lk": seat.launch_kind, "nm": seat.name, "lo": seat.lost, "sd": seat.structures, "de": seat.dead_elapsed, "dk": seat.dead_kind, "sl": seat.start_lives, "v": vstate, "ack": seat.input_ack})
+		s.append({"st": seat.state, "pl": seat.pool_light, "l": seat.lives.duplicate(), "fr": seat.fleet_reserved, "sel": seat.sel, "msg": seat.pool_msg, "lk": seat.launch_kind, "nm": seat.name, "lo": seat.lost, "sd": seat.structures, "de": seat.dead_elapsed, "dk": seat.dead_kind, "sl": seat.start_lives, "v": vstate, "ack": seat.input_ack})
 	var f: Array = []
 	for flag in flags:
 		f.append({"s": flag["state"], "p": flag["pos"], "c": flag["carrier"]})
-	return {"round": online_round, "t": _frame, "seats": s, "flags": f, "proj": projectiles.export_state(), "tur": turrets.export_state(), "tr": troops.export_state(), "hz": hazards.export_state(), "res": result, "rr": _win_reason, "cf": ceasefire_left}
+	var snapshot := {"round": online_round, "t": _frame, "seats": s, "flags": f, "proj": projectiles.export_state(), "tur": turrets.export_state(), "tr": troops.export_state(), "hz": hazards.export_state(), "res": result, "rr": _win_reason, "cf": ceasefire_left}
+	if war:
+		snapshot["war"] = war.snapshot()
+	return snapshot
 
 
 func _client_frame(dt: float) -> void:
@@ -2520,6 +2641,9 @@ func _client_frame(dt: float) -> void:
 	var snap := _client_snapshot
 	if snap.is_empty():
 		return
+	if war:
+		_match_time = float(snap["t"]) / Engine.physics_ticks_per_second
+		war.apply_snapshot(snap["war"])
 	# How many ticks on from this snapshot the host is by now, as near as the guest can tell: the snapshots that got
 	# here quickest say how far its tick count runs ahead of ours (`_tick_lead`, let slip slowly so it follows a line
 	# that gets slower), and one that took longer is that much older. The vehicles are drawn that far on.
@@ -2534,7 +2658,7 @@ func _client_frame(dt: float) -> void:
 	for i in seats.size():
 		var other := seats[i]
 		var data: Dictionary = snap["seats"][i]
-		other.lives = seats[flag_team(i)].lives if team_match() and flag_team(i) != i else data["l"]
+		other.lives = war.rules.fleets[other.team] if war else (seats[flag_team(i)].lives if team_match() and flag_team(i) != i else data["l"])
 		other.start_lives = data.get("sl", other.start_lives)
 		if data["st"] == State.DEAD:
 			other.dead_kind = data.get("dk", "")
@@ -2550,6 +2674,7 @@ func _client_frame(dt: float) -> void:
 				other.view.set_player_name(other.name)
 		other.structures = data.get("sd", 0)
 		other.sel = data["sel"]
+		other.pool_light = int(data.get("pl", other.pool_light))
 		other.pool_msg = data["msg"]
 		var prev_state := other.state
 		other.state = data["st"]
@@ -2743,7 +2868,33 @@ func net_snapshot(packed: PackedByteArray, raw_size: int, epoch: int = 0) -> voi
 		return
 	if _late(net_snapshot.bind(packed, raw_size, epoch), true):
 		return
-	var d = bytes_to_var(packed.decompress(raw_size, FileAccess.COMPRESSION_ZSTD))
+	if raw_size == 0 and war:
+		var part: Variant = bytes_to_var(packed)
+		if not part is Dictionary or not part.get("f") is int or not part.get("n") is int \
+				or not part.get("i") is int or not part.get("r") is int or not part.get("p") is PackedByteArray \
+				or part["n"] < 1 or part["n"] > 256 or part["i"] < 0 or part["i"] >= part["n"] \
+				or part["r"] < 1 or part["r"] > 2097152 or part["p"].size() > WAR_SNAPSHOT_CHUNK:
+			push_error("Invalid War snapshot chunk.")
+			return
+		if part["f"] < _war_chunk_frame:
+			return
+		if part["f"] > _war_chunk_frame:
+			_war_chunk_frame = part["f"]
+			_war_chunk_count = part["n"]
+			_war_chunk_raw_size = part["r"]
+			_war_chunks.clear()
+		if part["n"] != _war_chunk_count or part["r"] != _war_chunk_raw_size:
+			push_error("Inconsistent War snapshot chunks.")
+			return
+		_war_chunks[part["i"]] = part["p"]
+		if _war_chunks.size() != _war_chunk_count:
+			return
+		packed = PackedByteArray()
+		for i in _war_chunk_count:
+			packed.append_array(_war_chunks[i])
+		raw_size = _war_chunk_raw_size
+		_war_chunks.clear()
+	var d: Variant = bytes_to_var(packed.decompress(raw_size, FileAccess.COMPRESSION_ZSTD))
 	if d is Dictionary and int(d.get("round", 0)) == online_round:
 		_client_snapshot = d
 		_snapshots += 1

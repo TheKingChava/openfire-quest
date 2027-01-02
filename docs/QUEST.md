@@ -28,6 +28,22 @@ sounds, music and films must come from your own copy.
 
 ## Controls
 
+### Private War test
+
+Choose **New game → War**. Solo and online support20v20/small,35v35/medium,40v40/large and50v50/War-sized maps.
+The host starts online matches with up to four humans, freely choosing either team; bots fill both armies.
+Point and trigger to select an available team spawn, then a vehicle. There are ten exclusive points per team,
+each with a five-second cooldown. The shared finite fleet is three times the selected team size, evenly split
+among jeep, tank, ASV and helicopter. Friendly bullets pass through teammates.
+
+Win by destroying three enemy flag buildings, returning any enemy flag to your separate home base, or exhausting
+the enemy fleet and destroying its last deployed unit. The private APK updates the existing installation without
+clearing imported data or saves. It is not available through the public in-app updater.
+All online participants need the same private build.
+
+Full-roster desktop simulation showed substantial CPU cost at the larger presets. These are not Quest frame-rate
+measurements; headset performance must be checked before treating this private test as ready for regular play.
+
 The diagram and the tables below come from the same controller bindings used in the in-game Controls screen.
 
 ![Quest Touch controllers and bindings](../assets/quest_controls.png)

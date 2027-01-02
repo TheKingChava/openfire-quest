@@ -15,6 +15,7 @@ var _ready_peers := {}
 var _list: VBoxContainer  # host: who is in
 var _named := false  # guest: the host has this player's name
 var team_mode := false
+var war_mode := false
 var host_team := -1
 var team_colours := [-1, -1]
 var between_rounds := false
@@ -37,6 +38,8 @@ const LOCKED_MESSAGE := "This lobby has already started. Only its original playe
 
 ## How many sides `entry`'s map is for (the shipped maps are all for two).
 static func sides_of(entry: Dictionary) -> int:
+	if entry.has("war"):
+		return 4
 	if bool(entry.get("team_mode", false)) and int(entry.get("players", 2)) == 4:
 		return 4
 	return (entry["rfm"] as RfmMap).sides() if entry.get("rfm") != null else 2
@@ -49,6 +52,7 @@ func reset() -> void:
 	_ready_peers.clear()
 	_named = false
 	team_mode = false
+	war_mode = false
 	host_team = -1
 	team_colours = [-1, -1]
 	between_rounds = false
@@ -143,7 +147,11 @@ func resume_member(id: int) -> void:
 ## Host: the lobby screen opens for `entry`; `parent` takes the list of players.
 func open(entry: Dictionary, parent: VBoxContainer) -> void:
 	sides = sides_of(entry)
-	team_mode = sides == 4 and bool(entry.get("team_mode", false))
+	war_mode = entry.has("war")
+	team_mode = war_mode or (sides == 4 and bool(entry.get("team_mode", false)))
+	if war_mode:
+		host_team = int(entry["war"]["teams"][0])
+		team_colours = TeamPalette.saved().slice(0, 2)
 	if sides <= 2:
 		sides = 0
 		return
@@ -232,7 +240,7 @@ func pick(id: int, index: int, player_name: String) -> void:
 		if free_colour(id, index):
 			team_colours[host_team] = index
 		_send()
-		if not between_rounds and can_begin():
+		if not war_mode and not between_rounds and can_begin():
 			_begin()
 		return
 	if not guests.has(id):
@@ -246,11 +254,14 @@ func pick(id: int, index: int, player_name: String) -> void:
 		else:
 			guests[id]["color"] = index
 	_send()
-	if not between_rounds and can_begin():
+	if not war_mode and not between_rounds and can_begin():
 		_begin()
 
 
 func can_begin() -> bool:
+	if war_mode:
+		return host_team in [0, 1] and guests.size() <= 3 and guests.values().all(func(g: Dictionary) -> bool:
+			return g.get("team", -1) in [0, 1] and g.get("connected", true) and not g.get("left", false))
 	if guests.size() != sides - 1 or not guests.values().all(func(g: Dictionary) -> bool: return g["color"] >= 0):
 		return false
 	if not guests.values().all(func(g: Dictionary) -> bool: return g.get("connected", true) and not g.get("left", false)):
@@ -262,6 +273,8 @@ func can_begin() -> bool:
 
 
 func free_team(slot: int, choice: int) -> bool:
+	if war_mode:
+		return choice in [0, 1]
 	return choice in [0, 1] and _players().filter(func(p: Dictionary) -> bool:
 		return p["slot"] != slot and p.get("team", -1) == choice).size() < 2
 
@@ -281,7 +294,7 @@ func pick_team(id: int, choice: int) -> void:
 		else:
 			guests[id]["team"] = choice
 	_send()
-	if not between_rounds and can_begin():
+	if not war_mode and not between_rounds and can_begin():
 		_begin()
 
 
@@ -309,7 +322,8 @@ func net_lobby(count: int, players: Array, slot: int, teams: bool = false, waiti
 		main._beacon.queue_free()
 		main._beacon = null
 	sides = count
-	team_mode = teams and count == 4
+	war_mode = bool(settings.get("war", false))
+	team_mode = teams and (count == 4 or war_mode)
 	roster = players
 	local_slot = slot
 	revision = version
@@ -344,6 +358,8 @@ func _players() -> Array:
 
 
 func _waiting() -> String:
+	if war_mode:
+		return "War · %d of 4 humans. Choose either team; the host starts when ready." % (guests.size() + 1)
 	if guests.size() < sides - 1:
 		return "Waiting for players · %d of %d in…" % [guests.size() + 1, sides]
 	if team_mode:
@@ -360,7 +376,7 @@ func _send() -> void:
 	roster = players
 	setup = {"map": str(next_entry.get("name", "Host chooses the next map")),
 		"fog": bool(Progress.setting("online_fog_of_war", true)), "ceasefire": int(Progress.setting("ceasefire_min", 0)),
-		"selected": not next_entry.is_empty(), "description": str(next_entry.get("kind", "")), "locked": locked}
+		"selected": not next_entry.is_empty(), "description": str(next_entry.get("kind", "")), "locked": locked, "war": war_mode}
 	for id: int in guests:
 		if guests[id].get("connected", true):
 			net_lobby.rpc_id(id, sides, players, guests[id]["slot"], team_mode, between_rounds, revision, setup, player_ready, round_id)
@@ -371,6 +387,8 @@ func _send() -> void:
 	if is_instance_valid(_list):
 		_show_players(_list, players)
 	main._set_status(_waiting(), Kit.AMBER)
+	if war_mode and is_instance_valid(main._war_start):
+		main._war_start.set_disabled_state(not can_begin())
 
 
 func _show_players(parent: VBoxContainer, players: Array) -> void:
@@ -394,7 +412,7 @@ func _show_players(parent: VBoxContainer, players: Array) -> void:
 
 
 func _team_choices(parent: VBoxContainer, players: Array, slot: int, host: bool) -> void:
-	parent.add_child(MenuParts.caption("Your team · friendly fire on", 16))
+	parent.add_child(MenuParts.caption("Your team · friendly fire off" if war_mode else "Your team · friendly fire on", 16))
 	var mine := -1
 	for p: Dictionary in players:
 		if p["slot"] == slot:
@@ -407,7 +425,7 @@ func _team_choices(parent: VBoxContainer, players: Array, slot: int, host: bool)
 	for i in 2:
 		var count := players.filter(func(p: Dictionary) -> bool:
 			return p["slot"] != slot and p.get("team", -1) == i).size()
-		choices.get_child(i).disabled = count >= 2
+		choices.get_child(i).disabled = not war_mode and count >= 2
 	parent.add_child(choices)
 
 
@@ -477,6 +495,16 @@ func _colour_choices(radio: VBoxContainer, players: Array, slot: int, host: bool
 func _begin() -> void:
 	if not can_begin():
 		return
+	if war_mode:
+		var sorted := guests.keys()
+		sorted.sort_custom(func(a: int, b: int) -> bool: return guests[a]["slot"] < guests[b]["slot"])
+		for i in sorted.size():
+			var peer: int = sorted[i]
+			if guests[peer]["slot"] != i + 1:
+				member_keys.erase(guests[peer]["slot"])
+				guests[peer]["slot"] = i + 1
+				if not issue_member(peer, i + 1):
+					return
 	var colors := []
 	var names := []
 	var peer_slots := {}
@@ -490,7 +518,12 @@ func _begin() -> void:
 	var entry: Dictionary = main._pending_map
 	if between_rounds:
 		entry = next_entry
-	if team_mode:
+	if war_mode:
+		entry = entry.duplicate(true)
+		entry["war"]["teams"] = _players().map(func(p: Dictionary) -> int: return int(p["team"]))
+		colors = team_colours.duplicate()
+		match_info["colors"] = colors
+	elif team_mode:
 		var teams := _players().map(func(p: Dictionary) -> int: return int(p["team"]))
 		var shared := OnlineMatch.shared_map(entry["rfm"], teams)
 		if shared == null:
@@ -522,6 +555,8 @@ func _begin() -> void:
 	main._stop_radio()
 	main._pending_map = {}
 	main._start(entry, Game.Mode.HOST)
+	if war_mode:
+		_check_ready()
 
 
 ## Host: a guest has the match up; it gets under way once they all have.

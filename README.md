@@ -73,6 +73,18 @@ Quitting or Android killing the app requires a new lobby. Internet recovery also
 which expires after six hours or host signalling loss. Real internet signalling and same-machine WebRTC recovery
 are tested; separate-headset/network and TURN relay recovery remain unverified.
 
+## War (private test)
+
+Choose **New game → War**, then solo or host an online match with up to four humans.
+Army/map presets are20v20/small,35v35/medium,40v40/large and50v50/War-sized. Humans choose either team;
+bots fill the selected roster. Each team has a finite pool of three times its field size, split evenly
+across jeep, tank, ASV and helicopter.
+
+Choose one of ten team respawn points, then a vehicle. Points are exclusive and have a five-second cooldown.
+Friendly fire is off. Win by destroying all three enemy flag buildings, returning any enemy flag to the
+separate home base, or exhausting the enemy's reserve and field units. War is not a published release;
+Quest performance and headset testing are still required.
+
 ## Devices and limitations
 
 **Quest 3 is the tested headset.** Quest 2 has a lower fixed rendering-resolution setting, but its gameplay and

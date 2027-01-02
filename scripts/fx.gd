@@ -346,7 +346,7 @@ func scorch(at: Vector3, size: float) -> void:
 	_scorches.append(mi)
 	if _scorches.size() > MAX_SCORCHES:
 		_scorches.pop_front().queue_free()
-	var tw := create_tween()
+	var tw := create_tween().bind_node(mi)
 	tw.tween_interval(20.0)
 	tw.tween_property(mi, "scale", Vector3(size * 0.6, 0.2, size * 0.6), 6.0)
 	tw.tween_callback(func() -> void:
