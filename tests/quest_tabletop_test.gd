@@ -341,6 +341,7 @@ func _test_chase_lock() -> void:
 					and controls._table_position.distance_to(neutral.origin) < 1.2
 			_check(coherent, "%s repeated chase/tabletop switches stay near vehicle and preserve scale/rotation, follow %s" % [kind, follow])
 	_test_respawn_flow(controls, game, vehicle, seat)
+	_test_respawn_heading(controls, game, vehicle, seat, head, neutral)
 	await _test_interpolated_chase(controls, game, vehicle)
 	XRServer.remove_tracker(head)
 	game.hazards._engine.free()
@@ -434,6 +435,72 @@ func _test_respawn_flow(controls: Tabletop, game: Game, vehicle: Vehicle, seat: 
 	controls._update_view(1.0 / 72.0)
 	_check(not controls._chasing and not controls._chase_requested,
 		"changing view preference during respawn cancels automatic chase restoration")
+
+
+func _test_respawn_heading(controls: Tabletop, game: Game, vehicle: Vehicle, seat: Game.Seat,
+		head: XRPositionalTracker, neutral: Transform3D) -> void:
+	for follow in [false, true]:
+		Progress.set_setting(Tabletop.FOLLOW_SETTING, follow)
+		for kind in ["jeep", "tank", "asv", "helicopter"]:
+			vehicle.kind = kind
+			for pitch in [0.0, deg_to_rad(-89.0), deg_to_rad(-91.0)]:
+				var aligned := true
+				for sample in 12:
+					var heading: float = [0.0, PI / 2.0, PI, -PI / 2.0][sample % 4]
+					var yaw: float = [0.8, -1.2, PI][sample / 4]
+					var current_front := neutral
+					current_front.basis = Basis(Vector3.UP, yaw)
+					head.set_pose("default", neutral, Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_HIGH)
+					seat.state = Game.State.DRIVING
+					vehicle.health = 100.0
+					controls._chase_requested = true
+					controls._update_view(0.0)
+					seat.state = Game.State.DEAD
+					vehicle.health = 0.0
+					controls._update_view(0.0)
+					var selecting := current_front
+					selecting.basis = Basis.from_euler(Vector3(pitch, yaw, 0.0))
+					head.set_pose("default", selecting, Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_HIGH)
+					seat.state = Game.State.POOL
+					controls._update_view(0.0)
+					vehicle.rotation.y = -heading
+					seat.state = Game.State.DRIVING
+					vehicle.health = 100.0
+					controls._update_view(0.0)
+					head.set_pose("default", current_front, Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_HIGH)
+					controls._update_view(0.0)
+					var forward := (game.basis * MapWorld.to_3d(sin(heading), cos(heading))).normalized()
+					var facing := (controls._origin.basis * -current_front.basis.z).normalized()
+					aligned = aligned and controls._chasing and facing.dot(forward) > 0.999
+				_check(aligned, "%s respawn chase recenters to current front after selection pitch %s, follow %s" % [kind, pitch, follow])
+	seat.state = Game.State.DEAD
+	vehicle.health = 0.0
+	controls._update_view(0.0)
+	head.set_pose("default", neutral, Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_NONE)
+	controls._camera.transform = Transform3D(Basis(Vector3.UP, 0.8 + PI), neutral.origin)
+	seat.state = Game.State.DRIVING
+	vehicle.health = 100.0
+	controls._update_view(0.0)
+	_check(controls._chase_recenter_pending, "chase restoration waits for actual tracking instead of keeping a stale camera heading")
+	head.set_pose("default", neutral, Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_HIGH)
+	controls._update_spawn(0.3)
+	var forward := (game.basis * -vehicle.basis.z).normalized()
+	var view := (controls._origin.basis * -neutral.basis.z).normalized()
+	_check(not controls._chase_recenter_pending and view.dot(forward) > 0.999,
+		"late tracking recenters chase once on the current front without a physical turn")
+	controls._chase_recenter_pending = true
+	controls._spawn_wait = 0.0
+	seat.state = Game.State.DEAD
+	vehicle.health = 0.0
+	var table_yaw := controls._yaw
+	controls._update_spawn(0.3)
+	controls._update_view(0.0)
+	_check(not controls._chasing and is_equal_approx(controls._yaw, table_yaw),
+		"death during pending recenter preserves table rotation and the normal death transition")
+	seat.state = Game.State.DRIVING
+	vehicle.health = 100.0
+	controls._update_view(0.0)
+	head.set_pose("default", neutral, Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_HIGH)
 
 
 func _test_resolution_selection() -> void:

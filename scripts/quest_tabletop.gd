@@ -378,15 +378,26 @@ func _tracked_head() -> Transform3D:
 
 
 func _recenter_chase(vehicle: Vehicle) -> void:
-	var head := _tracked_head()
+	var pose := _head_pose()
+	var head := pose.get_adjusted_transform() if pose != null else _camera.transform
 	_chase_head_origin = head.origin
-	_chase_head_yaw = atan2(head.basis.z.x, head.basis.z.z)
+	_chase_head_yaw = _head_yaw(head)
 	var drawn := _chase_vehicle_transform(vehicle)
 	var heading := atan2(-drawn.basis.z.x, drawn.basis.z.z)
 	_chase_yaw = _yaw - heading - _chase_head_yaw
 	_origin.transform = chase_pose(_game.transform, drawn.origin, heading, _chase_head_origin, _chase_yaw)
-	_chase_recenter_pending = false
+	_chase_recenter_pending = pose == null
+	if _chase_recenter_pending:
+		_spawn_wait = 0.25
 	_panel_placed = false
+
+
+static func _head_yaw(head: Transform3D) -> float:
+	var back := head.basis.z
+	# Looking past straight down reverses forward-axis yaw; the right axis stays on the player's side.
+	if head.basis.y.y > 0.0 and Vector2(back.x, back.z).length_squared() > 0.01:
+		return atan2(back.x, back.z)
+	return atan2(-head.basis.x.z, head.basis.x.x)
 
 
 func _request_spawn() -> void:
@@ -452,7 +463,9 @@ func _update_spawn(delta: float) -> void:
 	_spawn_wait -= delta
 	if _spawn_wait <= 0.0:
 		var vehicle := _local_vehicle()
-		if _chase_recenter_pending and _chasing and vehicle != null:
+		if _chase_recenter_pending:
+			if not _chasing or vehicle == null:
+				return
 			_recenter_chase(vehicle)
 		else:
 			spawn_from_head(pose.get_adjusted_transform())

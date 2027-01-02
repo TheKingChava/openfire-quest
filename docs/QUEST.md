@@ -111,6 +111,8 @@ Controller models: [WebXR Input Profiles](../assets/quest_controls_license.txt),
    In chase view the dashboard (radar, fuel and ammo) rides on your left wrist.
    Chase stays behind your vehicle through driving, reversing and turns. Returning to tabletop places it close
    to your current vehicle without changing the map's rotation or saved zoom.
+   Restoring chase after respawn recenters it to your current front, even if you turned during vehicle selection;
+   subsequent head movement remains free.
 4. In an ASV, release both triggers and press B or Y to lay a mine on land. Mines have a cooldown and arm after a delay.
    In an airborne helicopter, B or Y switches shells and missiles; release the button before firing.
 5. Press X to pause and choose **Configure** for settings. Original uses the original's sprites; Open Fire uses its 3D
