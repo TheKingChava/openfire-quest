@@ -30,7 +30,7 @@ func _initialize() -> void:
 	await process_frame
 	root.size = Vector2i(1280, 720)
 	await process_frame
-	_check(main.call("_display_version") == ProjectSettings.get_setting("application/config/quest_version")
+	_check(main.call("_display_version") == QuestUpdater.current_version()
 		and Updater.current_version() == ProjectSettings.get_setting("application/config/version"),
 		"Quest displays its build version without changing the existing network compatibility version")
 	main.call("_choose_map", Game.Mode.SOLO)

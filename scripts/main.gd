@@ -563,7 +563,7 @@ func _clear_screen() -> void:
 
 func _display_version() -> String:
 	if _quest_tabletop:
-		return str(ProjectSettings.get_setting("application/config/quest_version", Updater.current_version()))
+		return QuestUpdater.current_version()
 	return Updater.current_version()
 
 

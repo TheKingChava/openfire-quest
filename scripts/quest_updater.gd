@@ -13,14 +13,28 @@ const LATEST := "https://api.github.com/repos/TheKingChava/openfire-quest/releas
 const TAG := "quest-v"
 const ASSET := "OpenFire-Quest-MR.apk"
 const FILE := "user://update/OpenFire-Quest-MR.apk"
+const METADATA := "res://quest_version.json"
 
 var release := {}
 var _check: HTTPRequest
 var _download: HTTPRequest
 
 
-static func current_version() -> String:
-	return str(ProjectSettings.get_setting("application/config/quest_version", "0.0.0"))
+static func current_version(metadata_path: String = METADATA) -> String:
+	if FileAccess.file_exists(metadata_path):
+		var metadata: Variant = JSON.parse_string(FileAccess.get_file_as_string(metadata_path))
+		if metadata is Dictionary and metadata.get("version") is String and not metadata["version"].is_empty():
+			return metadata["version"]
+		push_error("The Quest release version metadata is invalid.")
+		return "unknown"
+	if not OS.has_feature("template"):
+		var presets := ConfigFile.new()
+		if presets.load("res://export_presets.cfg") == OK:
+			for section in presets.get_sections():
+				if presets.get_value(section, "name", "") == "Meta Quest":
+					return str(presets.get_value(section + ".options", "version/name", "unknown"))
+	push_error("This Quest build has no release version metadata.")
+	return "unknown"
 
 
 ## The Quest APK in GitHub's latest-release JSON when it's newer than `current`, else {}.
@@ -52,6 +66,9 @@ static func verify(path: String, wanted: Dictionary) -> String:
 
 func check() -> void:
 	if _check:
+		return
+	if current_version() == "unknown":
+		checked.emit({}, "This build has no Quest version information. Install a verified Quest release.")
 		return
 	_check = HTTPRequest.new()
 	_check.timeout = 15.0

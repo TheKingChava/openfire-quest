@@ -240,3 +240,22 @@ each player can independently switch between tabletop and chase with the right-s
   altitude and mines cannot be placed in deep water.
 - If internet joining fails, verify both headsets have internet and compatible builds; the external rendezvous/relay
   service or restrictive networks may prevent a connection.
+
+## Release checks
+
+The **Meta Quest** export preset's `version/name` and `version/code` are authoritative. The enabled Quest release
+plugin exports them as `quest_version.json`; both the in-game version label and updater read that metadata.
+There is no separate Quest version to edit in `project.godot`. The desktop/network version remains independent.
+
+Before publishing, run `tests/quest_updater_test.gd`, export the signed APK, and create the ZIP containing only
+`OpenFire-Quest-MR.apk`. Run the gate below with Android build-tools on your PATH (or pass `-Aapt` and `-Apksigner`):
+
+```powershell
+.\tools\verify-quest-release.ps1 -Apk .\OpenFire-Quest-MR.apk -PreviousApk <previous-release.apk> -Zip .\OpenFire-Quest-APK.zip -Tag quest-v<version>
+```
+
+It rejects missing or mismatched exported version metadata, Android version/tag mismatches, non-increasing versions,
+unexpected versionCode increments, changed package/signing key, wrong updater asset names and ZIP/APK differences.
+Upload to a draft release, save its GitHub release JSON, and rerun with `-PublishedJson <file> -AllowDraft` to verify
+the tag, uploaded asset sizes and SHA-256 digests **before** publishing. After publication, rerun against GitHub's
+latest-release JSON without `-AllowDraft`. Do not publish if either pre-publication check fails.
