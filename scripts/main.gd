@@ -76,6 +76,22 @@ var _args := {}
 var _game: Game
 var _retired_game: Game
 var _online_hof := false
+var _resume_key := PackedByteArray()
+var _resume_slot := -1
+var _resume_address := ""
+var _resume_code := ""
+var _auth_challenges := {}
+var _recovering := false
+var _retry_at := 0
+var _session_ended := false
+var _application_paused := false
+var _xr_present := true
+var _online_present := true
+var _recovery_layer: CanvasLayer
+var _last_join_error := ""
+var _closing := false
+var _close_timer: Timer
+var _recovery_status: Label
 var _quest_tabletop: QuestTabletop
 ## The headset's update (`QuestUpdater`), and the status line of the screen that shows it.
 var _quest_update: QuestUpdater
@@ -162,6 +178,9 @@ func _ready() -> void:
 		add_child(tabletop)
 		if tabletop.initialize(get_viewport(), OriginalArt.wanted()):
 			_quest_tabletop = tabletop
+			tabletop.presence_changed.connect(func(present: bool) -> void:
+				_xr_present = present
+				_set_online_presence(present and not _application_paused))
 		else:
 			tabletop.queue_free()
 	if _quest_tabletop:
@@ -208,11 +227,11 @@ func _ready() -> void:
 	var sm := multiplayer as SceneMultiplayer
 	sm.auth_callback = _on_auth
 	sm.auth_timeout = AUTH_SEC
-	sm.peer_authenticating.connect(func(id: int) -> void: sm.send_auth(id, OnlineMatch.hello(_quest_tabletop != null)))
+	sm.peer_authenticating.connect(_peer_authenticating)
 	sm.peer_authentication_failed.connect(_on_auth_failed)
 	multiplayer.connected_to_server.connect(func() -> void: _set_status("Connected. Waiting for the host to start…", Kit.GREEN_OK))
-	multiplayer.connection_failed.connect(func() -> void: _set_status("Could not connect.", LAMP_RED); _close_peer())
-	multiplayer.server_disconnected.connect(func() -> void: _back_to_menu("The host closed the lobby."))
+	multiplayer.connection_failed.connect(_connection_failed)
+	multiplayer.server_disconnected.connect(_server_disconnected)
 
 	Progress.unlock_all = _args.has("unlock-all") or (OS.is_debug_build() and bool(Progress.setting("unlock_all", false)))
 	var mode_arg: String = _args.get("mode", "solo" if _args.has("map") else "")
@@ -759,6 +778,8 @@ var _title_heli: Node3D
 
 
 func _process(dt: float) -> void:
+	if _recovering and not _application_paused and _xr_present and Time.get_ticks_msec() >= _retry_at:
+		_retry_recovery()
 	if is_instance_valid(_update_status) and _quest_update and _quest_update.busy():
 		_update_status.text = "Downloading… %d%%" % int(_quest_update.share() * 100.0)
 	if _backdrop_cam and _backdrop_cam.is_inside_tree():
@@ -2478,6 +2499,7 @@ func _start(entry: Dictionary, mode: int) -> bool:
 	_use_look()
 	_game = Game.new()
 	_game.online_round = int(lobby.get("round", 0))
+	_game.online_suspended = not _online_present and mode in [Game.Mode.HOST, Game.Mode.CLIENT]
 	_game.name = "Game"
 	if _quest_tabletop:
 		_game.quest_controls = _quest_tabletop
@@ -2603,11 +2625,13 @@ func _now_playing(entry: Dictionary, mode: int) -> String:
 ## Leaves the finished match: the game freed and the per-match vehicle picks forgotten; `restore` also closes an online
 ## link and puts back your own team colours (an online guest played in the host's). A test drive goes back to the
 ## editor, whichever button closed the end screen: true then, and the caller has nothing more to show.
-func _leave_match(restore: bool) -> bool:
+func _leave_match(restore: bool, notify := true) -> bool:
 	if is_instance_valid(_settings_page):
 		_close_settings_page()  # the match ended (the other player left) with the settings open over it
 	if restore:
-		_close_peer()
+		if _game != null and _game.mode in [Game.Mode.HOST, Game.Mode.CLIENT]:
+			_retire_online_match()
+		_close_peer(notify)
 		TeamPalette.use(TeamPalette.saved())
 	if _game:
 		_game.queue_free()
@@ -2634,8 +2658,8 @@ func _levels_of(player_mode: String) -> Array[int]:
 	return levels
 
 
-func _back_to_menu(reason: String) -> void:
-	if not _leave_match(true):
+func _back_to_menu(reason: String, notify := true) -> void:
+	if not _leave_match(true, notify):
 		_show_title.call_deferred()
 	if reason != "":
 		(func() -> void: _set_status(reason)).call_deferred()
@@ -2791,8 +2815,44 @@ func _show_persistent_lobby() -> void:
 	_focus(ready_button if not ready_button.disabled else bar.plates[0])
 
 
-func _close_peer() -> void:
-	_stop_radio()
+func _close_peer(notify := true) -> void:
+	_session_ended = true
+	_recovering = false
+	_clear_recovery_screen()
+	var peer := multiplayer.multiplayer_peer
+	if _closing and not notify and is_instance_valid(_close_timer):
+		_close_timer.start()
+		return
+	if not _closing and _lobby.locked and peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED \
+			and (multiplayer.is_server() or 1 in multiplayer.get_peers()):
+		_closing = true
+		if notify and multiplayer.is_server():
+			for id in multiplayer.get_peers():
+				var member: Dictionary = _lobby.guests.get(id, {})
+				if member.get("connected", true) and not member.get("left", false):
+					net_session_closed.rpc_id(id)
+		elif notify:
+			_lobby.net_leave.rpc_id(1)
+		_close_timer = Timer.new()
+		_close_timer.one_shot = true
+		_close_timer.wait_time = 0.25
+		add_child(_close_timer)
+		_close_timer.timeout.connect(_finish_close.bind(peer))
+		_close_timer.start()
+		return
+	_finish_close(peer)
+
+
+func _finish_close(peer: MultiplayerPeer) -> void:
+	peer.close()
+	if multiplayer.multiplayer_peer != peer:
+		return
+	if is_instance_valid(_close_timer):
+		_close_timer.stop()
+		_close_timer.queue_free()
+		_close_timer = null
+	_closing = false
+	_stop_radio(true)
 	_lobby.reset()
 	_online_hof = false
 	if multiplayer.multiplayer_peer and not multiplayer.multiplayer_peer is OfflineMultiplayerPeer:
@@ -2801,6 +2861,12 @@ func _close_peer() -> void:
 	if is_instance_valid(_retired_game):
 		_retired_game.queue_free()
 		_retired_game = null
+	_resume_key = PackedByteArray()
+	_resume_slot = -1
+	_resume_code = ""
+	_resume_address = ""
+	_auth_challenges.clear()
+	_auth_refused.clear()
 
 
 # ── online ────────────────────────────────────────────────────────────────────
@@ -2812,6 +2878,8 @@ func _close_peer() -> void:
 ## network.
 func _host(entry: Dictionary) -> void:
 	_close_peer()
+	_session_ended = false
+	_lobby.session_id = Crypto.new().generate_random_bytes(16).hex_encode()
 	_picking_peer = 0
 	_pending_map = entry
 	var parts := _online_frame(0, "Setup", _show_online)
@@ -2865,11 +2933,14 @@ func _host(entry: Dictionary) -> void:
 		_set_status("Waiting for a player…", Kit.AMBER)
 		_announce(entry, code))
 	_radio.failed.connect(func(why: String, _detail: Dictionary) -> void:
+		if _lobby.locked:
+			push_warning("The recovery signalling room ended; existing match connections are retained.")
+			return
 		if why in ["unreachable", "closed", "timeout", "no-webrtc"]:
 			_host_by_address(entry, "The field radio can't be reached, so no code: give the other player one of these addresses.")
 		else:
 			_set_status(_radio_problem(why, _detail), LAMP_RED))
-	_radio.host(sides)
+	_radio.host(16)
 
 
 ## The lobby without the field radio: the port opens for an address, as before codes.
@@ -2878,7 +2949,7 @@ func _host_by_address(entry: Dictionary, note: String) -> void:
 		_radio.queue_free()
 		_radio = null
 	var peer := ENetMultiplayerPeer.new()
-	var err := peer.create_server(PORT, OnlineLobby.sides_of(entry) - 1)
+	var err := peer.create_server(PORT, 16)
 	if err != OK:
 		_set_status("Could not open port %d (error %d)." % [PORT, err], LAMP_RED)
 		return
@@ -2906,6 +2977,8 @@ func _announce(entry: Dictionary, code: String) -> void:
 ## Join by the host's code: the field radio finds the host, then links the two computers (directly, or via the relay).
 ## Each step is ticked off under the lamp; a problem says why.
 func _join_code(typed: String) -> void:
+	_session_ended = false
+	_resume_code = typed
 	if _radio:
 		_radio.queue_free()
 		_radio = null
@@ -2969,7 +3042,14 @@ func _new_radio() -> Rendezvous:
 
 
 ## The field radio and the network announcements go (the match, once started, keeps its link).
-func _stop_radio() -> void:
+func _stop_radio(force := false) -> void:
+	if _lobby.locked and not force:
+		if _radio:
+			_resume_code = _radio.code
+		if _beacon:
+			_beacon.queue_free()
+			_beacon = null
+		return
 	if _radio:
 		_radio.close()
 		_radio.queue_free()
@@ -2981,6 +3061,8 @@ func _stop_radio() -> void:
 
 func _join(address: String) -> void:
 	_close_peer()
+	_session_ended = false
+	_resume_address = address if address != "" else "127.0.0.1"
 	var peer := ENetMultiplayerPeer.new()
 	var err := peer.create_client(address if address != "" else "127.0.0.1", PORT)
 	if err != OK:
@@ -2995,16 +3077,62 @@ func _join(address: String) -> void:
 ## Godot's authentication step: the other computer's `OnlineMatch.hello`. The same version goes on to the match;
 ## another is turned away with why, on both computers (each makes the same check).
 func _on_auth(id: int, data: PackedByteArray) -> void:
+	var other: Variant = JSON.parse_string(data.get_string_from_utf8())
+	if other is Dictionary and other.has("denied") and not multiplayer.is_server():
+		var denied := str(other["denied"])
+		_last_join_error = denied
+		_auth_refused[id] = true
+		if _recovering and denied.begins_with("Your player is still connected"):
+			multiplayer.multiplayer_peer.close()
+			_retry_at = Time.get_ticks_msec() + 2000
+			return
+		_close_peer()
+		_show_join()
+		_set_status(denied, LAMP_RED)
+		return
 	var why := OnlineMatch.check(data, _quest_tabletop != null)
+	if _closing and multiplayer.is_server():
+		why = "The host closed this lobby."
+	if why == "" and other is Dictionary:
+		if multiplayer.is_server():
+			if _lobby.locked and not other.has("proof") and other.get("session", "") == _lobby.session_id \
+					and _lobby.member_keys.has(OnlineLobby.auth_slot(other)):
+				return
+			why = _lobby.authenticate(id, other, str(_auth_challenges.get(id, "")))
+		elif other.has("challenge") and _resume_key.size() == 32 and other.get("session", "") == _lobby.session_id:
+			var proof := Crypto.new().hmac_digest(HashingContext.HASH_SHA256, _resume_key,
+				("%s:%d:%s" % [_lobby.session_id, _resume_slot, str(other["challenge"])]).to_utf8_buffer()).hex_encode()
+			var reply: Dictionary = JSON.parse_string(OnlineMatch.hello(_quest_tabletop != null).get_string_from_utf8())
+			reply.merge({"session": _lobby.session_id, "slot": _resume_slot, "proof": proof})
+			(multiplayer as SceneMultiplayer).send_auth(id, JSON.stringify(reply).to_utf8_buffer())
 	if why == "":
 		(multiplayer as SceneMultiplayer).complete_auth(id)
 		return
 	_auth_refused[id] = true
+	if multiplayer.is_server():
+		(multiplayer as SceneMultiplayer).send_auth(id, JSON.stringify({"denied": why}).to_utf8_buffer())
 	_refuse_peer.call_deferred(id, why)
+
+
+func _peer_authenticating(id: int) -> void:
+	var info: Dictionary = JSON.parse_string(OnlineMatch.hello(_quest_tabletop != null).get_string_from_utf8())
+	if multiplayer.is_server():
+		var challenge := Crypto.new().generate_random_bytes(32).hex_encode()
+		_auth_challenges[id] = challenge
+		info.merge({"challenge": challenge, "session": _lobby.session_id})
+	else:
+		info.merge({"session": _lobby.session_id, "slot": _resume_slot})
+	(multiplayer as SceneMultiplayer).send_auth(id, JSON.stringify(info).to_utf8_buffer())
 
 
 func _refuse_peer(id: int, why: String) -> void:
 	if multiplayer.is_server():
+		var peer := multiplayer.multiplayer_peer
+		var session := _lobby.session_id
+		await get_tree().create_timer(0.1).timeout
+		if multiplayer.multiplayer_peer != peer or _lobby.session_id != session or not multiplayer.is_server() \
+				or id not in (multiplayer as SceneMultiplayer).get_authenticating_peers():
+			return
 		multiplayer.multiplayer_peer.disconnect_peer(id)
 		_set_status(why, LAMP_RED)  # the host goes on waiting for a player
 	else:
@@ -3014,12 +3142,17 @@ func _refuse_peer(id: int, why: String) -> void:
 
 ## No version came in time (a game from before the check), or the connection went during the check.
 func _on_auth_failed(id: int) -> void:
+	_auth_challenges.erase(id)
+	_lobby.recovering.erase(id)
 	if _auth_refused.erase(id):
 		return
 	var why := "The other computer runs an older Open Fire. You both need the same version (you have %s)." % Updater.current_version()
 	if multiplayer.is_server():
 		_set_status(why, LAMP_RED)
 	else:
+		if _recovering:
+			_retry_at = Time.get_ticks_msec() + 2000
+			return
 		_close_peer()
 		_set_status(why, LAMP_RED)
 
@@ -3039,8 +3172,15 @@ func _map_bytes(entry: Dictionary) -> PackedByteArray:
 func _on_peer_connected(id: int) -> void:
 	if not multiplayer.is_server():
 		return
-	if _lobby.between_rounds:
-		_lobby.join(id)
+	if _closing:
+		multiplayer.multiplayer_peer.disconnect_peer(id)
+		return
+	_auth_challenges.erase(id)
+	if _lobby.recovering.has(id):
+		_lobby.resume_member(id)
+		return
+	if _lobby.locked:
+		multiplayer.multiplayer_peer.disconnect_peer(id)
 		return
 	if _pending_map.is_empty():
 		return
@@ -3056,7 +3196,8 @@ func _on_peer_connected(id: int) -> void:
 
 
 func _begin_online(id: int, colors: Array) -> void:
-	_lobby.adopt_two(id, colors)
+	if not _lobby.adopt_two(id, colors):
+		return
 	var bytes := _map_bytes(_pending_map)
 	var payload := OnlineMatch.quest_payload(_pending_map, bytes) if _quest_tabletop else OnlineMatch.payload(_pending_map, bytes)
 	payload["fog_of_war"] = bool(Progress.setting("online_fog_of_war", true))
@@ -3065,7 +3206,6 @@ func _begin_online(id: int, colors: Array) -> void:
 	rpc_id(id, "net_begin", payload, Progress.player_name(0), colors, FollowCamera.style_wanted(),
 		{"slot": 1, "names": [Progress.player_name(0), "Player 2"], "fog": payload["fog_of_war"], "round": _lobby.round_id})
 	_stop_radio()
-	multiplayer.multiplayer_peer.refuse_new_connections = true
 	_online_colors = colors
 	_start(_pending_map, Game.Mode.HOST)
 	_online_colors = []
@@ -3073,6 +3213,8 @@ func _begin_online(id: int, colors: Array) -> void:
 
 
 func _on_peer_disconnected(id: int) -> void:
+	if _closing:
+		return
 	if not multiplayer.is_server():
 		return
 	if _game == null and id == _picking_peer:
@@ -3141,6 +3283,11 @@ func net_color(color: int) -> void:
 func net_begin(info: Dictionary, host_name: String = "", colors: Array = [], camera: String = "", lobby: Dictionary = {}) -> void:
 	if info.has("round") and int(info["round"]) <= _lobby.round_id:
 		return
+	_receive_match(info, host_name, colors, camera, lobby)
+
+
+func _receive_match(info: Dictionary, host_name: String, colors: Array, camera: String, lobby: Dictionary,
+		recovery := false) -> void:
 	if bool(info.get("team_mode", false)) and (not OnlineMatch.valid_teams(lobby.get("teams", []))
 			or TeamPalette.sanitize(colors, lobby.get("teams", [])) != colors):
 		_back_to_menu("The host sent invalid team colours or team assignments.")
@@ -3148,6 +3295,7 @@ func net_begin(info: Dictionary, host_name: String = "", colors: Array = [], cam
 	_lobby.match_info = lobby
 	_lobby.match_info["colors"] = colors
 	_lobby.match_info["ceasefire_min"] = int(info.get("ceasefire_min", 0))
+	_lobby.locked = true
 	_lobby.round_id = int(info.get("round", 0))
 	_lobby.sides = int(info.get("players", colors.size()))
 	if _lobby.sides < colors.size():
@@ -3158,6 +3306,16 @@ func net_begin(info: Dictionary, host_name: String = "", colors: Array = [], cam
 	_peer_name = host_name
 	_host_camera = camera
 	_host_fog = bool(info.get("fog_of_war", false))
+	if recovery and _game != null and _game.online_round == int(info.get("round", -1)) and not _game.round_closed:
+		_game.online_recovering = false
+		_game._input_log.clear()
+		_game._input_seq = 0
+		_game._late_calls.clear()
+		_game._tick_lead = -INF
+		rpc_id(1, "net_client_ready", Progress.player_name(0), _lobby.round_id)
+		return
+	if _game != null:
+		_retire_online_match()
 	TeamPalette.use(colors, lobby.get("teams", []))
 	var entry := OnlineMatch.entry_from(info)
 	if not entry.is_empty() and not entry.has("rfm"):
@@ -3176,6 +3334,187 @@ func net_begin(info: Dictionary, host_name: String = "", colors: Array = [], cam
 		return
 	_game.ceasefire_sec = 60.0 * int(info.get("ceasefire_min", 0))
 	rpc_id(1, "net_client_ready", Progress.player_name(0), _lobby.round_id)
+
+
+@rpc("authority", "call_remote", "reliable")
+func net_membership(session: String, slot: int, key: PackedByteArray) -> void:
+	if key.size() != 32 or slot < 1 or slot > 3:
+		return
+	_lobby.session_id = session
+	_resume_slot = slot
+	_resume_key = key
+
+
+@rpc("authority", "call_remote", "reliable")
+func net_session_closed() -> void:
+	_session_ended = true
+	_back_to_menu("The host closed the lobby.", false)
+
+
+func _server_disconnected() -> void:
+	if _session_ended:
+		return
+	if not _session_ended and _lobby.locked and _resume_key.size() == 32:
+		_begin_recovery()
+	else:
+		_back_to_menu("The host closed the lobby.")
+
+
+func _connection_failed() -> void:
+	if _recovering:
+		_retry_at = Time.get_ticks_msec() + 2000
+		return
+	_close_peer()
+	_show_join()
+	_set_status("Could not connect.", LAMP_RED)
+
+
+func _begin_recovery() -> void:
+	_recovering = true
+	if _game:
+		_game.online_recovering = true
+	if not is_instance_valid(_recovery_layer):
+		_recovery_layer = CanvasLayer.new()
+		_recovery_layer.layer = 50
+		add_child(_recovery_layer)
+		var panel := Bunker.new("Reconnecting to your lobby")
+		MenuParts.anchor(panel, 0, 0, 1, 1, 150, 100, -150, -100)
+		_recovery_layer.add_child(panel)
+		_recovery_status = Kit.text("Your seat, team and colour are reserved. Waiting for the original host.\nLeave to end recovery. If the host's internet signalling room has ended, a new lobby is needed.", 20)
+		panel.content.add_child(_recovery_status)
+		var leave := SteelPlate.new("LEAVE LOBBY", 20)
+		leave.pressed.connect(func() -> void: _back_to_menu(""))
+		panel.content.add_child(leave)
+	_retry_at = Time.get_ticks_msec() + 1000
+
+
+func _clear_recovery_screen() -> void:
+	if is_instance_valid(_recovery_layer):
+		_recovery_layer.queue_free()
+		_recovery_layer = null
+
+
+func _retry_recovery() -> void:
+	_retry_at = Time.get_ticks_msec() + 30000
+	if multiplayer.multiplayer_peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED and 1 in multiplayer.get_peers():
+		net_request_recovery.rpc_id(1)
+		return
+	if _radio:
+		_radio.close()
+		_radio.queue_free()
+		_radio = null
+	multiplayer.multiplayer_peer.close()
+	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
+	if _resume_address != "":
+		var peer := ENetMultiplayerPeer.new()
+		var error := peer.create_client(_resume_address, PORT)
+		if error != OK:
+			push_warning("Could not reopen the existing lobby connection: %d." % error)
+			_retry_at = Time.get_ticks_msec() + 2000
+			return
+		multiplayer.multiplayer_peer = peer
+	elif _resume_code != "":
+		_radio = _new_radio()
+		_radio.failed.connect(func(why: String, _detail: Dictionary) -> void:
+			if is_instance_valid(_recovery_status):
+				_recovery_status.text = "The original lobby is no longer available. Leave and ask the host for a new lobby." \
+					if why in ["no-room", "closed", "version"] else "Connection interrupted. Retrying the original lobby."
+			if why in ["no-room", "closed", "version"]:
+				_recovering = false
+			else:
+				_retry_at = Time.get_ticks_msec() + 2000)
+		_radio.join(_resume_code)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_PAUSED:
+		_application_paused = true
+		_set_online_presence(false)
+	elif what == NOTIFICATION_APPLICATION_RESUMED:
+		_application_paused = false
+		_set_online_presence(_xr_present)
+
+
+func _set_online_presence(present: bool) -> void:
+	if present == _online_present:
+		return
+	_online_present = present
+	if _game != null and _game.mode in [Game.Mode.HOST, Game.Mode.CLIENT]:
+		_game.online_suspended = not present
+		_game.suspend_player(_game.local_slot if _game.mode == Game.Mode.CLIENT else 0, not present)
+	if not _lobby.locked or _resume_slot < 0:
+		return
+	if 1 in multiplayer.get_peers():
+		net_presence.rpc_id(1, present)
+	elif present and not _session_ended and _resume_key.size() == 32:
+		_begin_recovery()
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func net_presence(present: bool) -> void:
+	if not multiplayer.is_server():
+		return
+	var id := multiplayer.get_remote_sender_id()
+	if not _lobby.guests.has(id):
+		return
+	if _game:
+		_game.suspend_player(_lobby.guests[id]["slot"])
+	if present:
+		_recover_member(id)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func net_request_recovery() -> void:
+	if multiplayer.is_server() and _lobby.guests.has(multiplayer.get_remote_sender_id()):
+		_recover_member(multiplayer.get_remote_sender_id())
+
+
+func _recover_member(id: int) -> void:
+	if not _lobby.guests.has(id) or _lobby.guests[id].get("left", false):
+		return
+	if _game == null or (_lobby.between_rounds and _lobby.returned.has(id)):
+		_lobby.returned[id] = true
+		_lobby._send()
+		net_resume_lobby.rpc_id(id, _lobby.round_id)
+		return
+	if id not in _game.online_waiting:
+		_game.online_waiting.append(id)
+	var entry := _game.map_entry
+	var bytes := _map_bytes(entry)
+	var payload := OnlineMatch.quest_payload(entry, bytes) if _quest_tabletop else OnlineMatch.payload(entry, bytes)
+	payload.merge({"round": _lobby.round_id, "fog_of_war": _game.fog_of_war,
+		"ceasefire_min": int(_game.ceasefire_sec / 60.0)})
+	net_resume_match.rpc_id(id, payload, _lobby.match_info["colors"], _game.player_teams,
+		_game.seats.map(func(s: Game.Seat) -> String: return s.name), _lobby.guests[id]["slot"], _game.camera_style)
+	for row in MapWorld.ROWS:
+		for col in MapWorld.COLS:
+			var stage := _game.world.cell_stage(col, row)
+			if stage != MapWorld.Stage.INTACT:
+				_game.rpc_id(id, "net_cell", col, row, stage, false, _lobby.round_id)
+	var snapshot := var_to_bytes(_game._snapshot())
+	_game.rpc_id(id, "net_snapshot", snapshot.compress(FileAccess.COMPRESSION_ZSTD), snapshot.size(), _lobby.round_id)
+
+
+@rpc("authority", "call_remote", "reliable")
+func net_resume_match(info: Dictionary, colors: Array, teams: Array, names: Array, slot: int, camera: String) -> void:
+	_recovering = false
+	_clear_recovery_screen()
+	_receive_match(info, names[0], colors, camera,
+		{"slot": slot, "colors": colors, "teams": teams, "names": names, "round": info["round"],
+		"fog": info["fog_of_war"]}, true)
+
+
+@rpc("authority", "call_remote", "reliable")
+func net_resume_lobby(epoch: int) -> void:
+	if epoch < _lobby.round_id:
+		return
+	_recovering = false
+	_clear_recovery_screen()
+	_lobby.locked = true
+	_lobby.round_id = epoch
+	_lobby.between_rounds = true
+	_retire_online_match()
+	_show_persistent_lobby()
 
 
 @rpc("any_peer", "call_remote", "reliable")

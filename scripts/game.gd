@@ -62,6 +62,7 @@ const WRECK_LIFE := 720.0 / 60.0
 class Seat:
 	var slot := 0
 	var team := 0
+	var suspended := false
 	var lives := {}
 	## In a team match, a launch reserves one vehicle until it is lost or returned.
 	var fleet_reserved := false
@@ -140,6 +141,8 @@ var result := -1  # winning team, -1 while playing
 var online_round := 0
 var round_closed := false
 var online_waiting: Array[int] = []
+var online_recovering := false
+var online_suspended := false
 var wrecks: Array[Vehicle] = []
 var autoplay := false
 ## Non-null only in the standalone Quest build; the same simulation consumes its controller input.
@@ -680,6 +683,17 @@ func drop_player(slot: int) -> void:
 	_eliminate(seat, "%s left the match." % seat.name)
 
 
+func suspend_player(slot: int, suspended := true) -> void:
+	if slot < 0 or slot >= seats.size():
+		return
+	var seat := seats[slot]
+	seat.suspended = suspended
+	seat.input_queue.clear()
+	seat.input = {}
+	seat.input_ack = 0
+	seat.input_silence = SILENCE_TICKS + 1
+
+
 func _no_lives_left(seat: Seat) -> bool:
 	for k in KINDS:
 		if seat.lives[k] > 0:
@@ -905,6 +919,8 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _seat_input(seat: Seat) -> Dictionary:
+	if seat.local and online_suspended:
+		return {}
 	if autoplay and seat.slot == 0:
 		return _autopilot(seat)
 	if seat.ai:
@@ -929,6 +945,8 @@ func _seat_input(seat: Seat) -> Dictionary:
 ## that far behind its player's hands (they came all at once after a stall on the other side): the oldest of those go
 ## unplayed.
 func _guest_input(seat: Seat) -> Dictionary:
+	if seat.suspended:
+		return {}
 	while seat.input_queue.size() > INPUT_BACKLOG:
 		seat.input_queue.pop_front()
 	if not seat.input_queue.is_empty():
@@ -2444,6 +2462,8 @@ func _snapshot() -> Dictionary:
 
 
 func _client_frame(dt: float) -> void:
+	if online_recovering:
+		return
 	_age_wrecks(dt)
 	var seat := seats[local_slot]
 	var fresh := _snapshots != _snapshots_seen
@@ -2454,7 +2474,7 @@ func _client_frame(dt: float) -> void:
 		# What the host won't play: it drops what comes while the vehicle isn't out, and after a silence the vehicle
 		# is taken up from where the host has it then, not from the inputs sent into the silence.
 		_input_log.clear()
-	if seat.state == State.DRIVING and seat.vehicle and result < 0:
+	if not online_suspended and seat.state == State.DRIVING and seat.vehicle and result < 0:
 		if quest_controls:
 			input = quest_controls.read_vehicle_input(seat.vehicle)
 		elif input_source.is_valid():
@@ -2645,7 +2665,7 @@ func _take_input(sender: int, d: Dictionary, number: int) -> void:
 	if _late(_take_input.bind(sender, d, number), true):
 		return
 	var seat := _guest_seat(sender)
-	if seat and seat.state == State.DRIVING:
+	if seat and not seat.suspended and seat.state == State.DRIVING:
 		if seat.input_queue.is_empty() or number > int(seat.input_queue[-1][0]):
 			seat.input_queue.append([number, sanitize_net_input(d)])
 
@@ -2654,7 +2674,7 @@ func _take_input(sender: int, d: Dictionary, number: int) -> void:
 func _guest_seat(sender: int) -> Seat:
 	if mode != Mode.HOST or seats.size() < 2:
 		return null
-	if seats.size() == 2:
+	if seats.size() == 2 and peer_slots.is_empty():
 		return seats[1]
 	var slot: int = peer_slots.get(sender, -1)
 	return seats[slot] if slot > 0 and slot < seats.size() else null
@@ -2686,7 +2706,7 @@ func _take_pool(sender: int, action: String, arg: int) -> void:
 	if action == "pick" and (arg < 0 or arg >= KINDS.size()):
 		return
 	var seat := _guest_seat(sender)
-	if seat:
+	if seat and not seat.suspended:
 		pool_action(seat, action, arg)
 
 

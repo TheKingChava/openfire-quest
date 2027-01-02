@@ -2,6 +2,8 @@
 class_name QuestTabletop
 extends Node
 
+signal presence_changed(present: bool)
+
 ## Full map width on the table, in metres, before the player resizes it.
 const TABLE_SIZE := 1.2
 const TABLE_POSITION := Vector3(0.0, 0.74, -0.65)
@@ -99,6 +101,10 @@ func initialize(viewport: Viewport, original: bool = false) -> bool:
 	if xr_interface is OpenXRInterface:
 		print("Quest eye buffer: ", xr_interface.get_render_target_size(), " (", xr_interface.render_target_size_multiplier, "x)")
 		xr_interface.pose_recentered.connect(_request_spawn)
+		xr_interface.user_presence_changed.connect(func(present: bool) -> void: presence_changed.emit(present))
+		xr_interface.session_focussed.connect(func() -> void: presence_changed.emit(true))
+		xr_interface.session_stopping.connect(func() -> void: presence_changed.emit(false))
+		xr_interface.session_visible.connect(func() -> void: presence_changed.emit(false))
 	XRServer.reference_frame_changed.connect(_request_spawn)
 
 	# The headset view is its own viewport; the window only draws the 2D screens, shown in the room on a panel.
@@ -601,6 +607,8 @@ func panel_point(aim: Transform3D) -> Variant:
 
 ## Whether a menu is up (mission list, settings, pause, results) rather than a match being played.
 func _in_menu() -> bool:
+	if is_instance_valid(_game) and _game is Game and _game.online_recovering:
+		return true
 	if not is_instance_valid(_game) or get_tree().paused:
 		return true
 	if _game is Game and (_game as Game).pause_menu() != null:

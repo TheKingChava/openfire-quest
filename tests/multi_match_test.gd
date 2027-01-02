@@ -402,11 +402,12 @@ func _team_fog_and_lift(game: Game) -> void:
 
 
 func _close() -> void:
+	_mains[0]._leave_match(true)
+	var closed := await _wait(func() -> bool:
+		return _mains.all(func(main: Node) -> bool: return main.multiplayer.multiplayer_peer is OfflineMultiplayerPeer))
+	_check(closed, "all transports close before their RPC roots are removed")
 	for main: Node in _mains:
-		if main._game:
-			main._game.free()
-			main._game = null
-		main._close_peer()
+		main._leave_match(true)
 	for node in _sides:
 		node.queue_free()
 	_sides.clear()

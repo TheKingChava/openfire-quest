@@ -175,7 +175,9 @@ func _on_message(msg: Dictionary) -> void:
 		"candidate":
 			var from := int(msg.get("from", 0))
 			if _links.has(from):
-				(_links[from] as WebRTCPeerConnection).add_ice_candidate(str(msg.get("media", "")), int(msg.get("index", 0)), str(msg.get("name", "")))
+				var connection: WebRTCPeerConnection = _links[from]
+				if connection.get_connection_state() not in [WebRTCPeerConnection.STATE_CLOSED, WebRTCPeerConnection.STATE_FAILED]:
+					connection.add_ice_candidate(str(msg.get("media", "")), int(msg.get("index", 0)), str(msg.get("name", "")))
 		"left":
 			var id := int(msg["id"])
 			if peer and peer.has_peer(id):

@@ -192,15 +192,26 @@ The host chooses the next map, fog and ceasefire settings; every player chooses 
 Changing the setup clears readiness. Each new round resets vehicles, fleet reservations, results and exploration;
 late messages from the previous round are ignored. Three- and four-player lobbies remain generated-map-only.
 **Hall of Fame** returns to this same lobby. **Leave lobby** disconnects only that player; the host leaving closes
-the lobby for everyone, without host migration. Vacant seats can be filled again over LAN between rounds.
-Internet replacement joins using the original rendezvous code are not supported after the first match starts;
-established internet connections remain available for rematches.
+the lobby for everyone, without host migration. Once the first match starts, membership is permanently locked:
+new players are denied over code, address and LAN, including between rematches, and the code is no longer shown.
+Leaving explicitly revokes that player's recovery; their seat cannot be filled by someone else. If a player leaves,
+create a new lobby to change the participants.
+
+Taking off the headset neutralizes your input without eliminating your player. Original members can automatically
+recover a dropped connection using a private per-member key and fresh challenge, not their name or the public code.
+Recovery keeps the assigned seat, team and colour, restores the current match or lobby, and keeps exploration
+when returning to the same match. Your vehicle remains in the simulation and can still take damage while you are away.
+The host's simulation depends on its application continuing to run; there is no host migration.
+Recovery credentials stay only in the running app: quitting, force-stopping or Android killing it requires a new lobby.
+Internet recovery also requires the original signalling room to survive. The service ends it after six hours or
+loss of the host's signalling socket; established links may continue, but a new lobby is required if they then drop.
+Real internet signalling and same-machine WebRTC recovery are tested; separate-headset/relay recovery remains unverified.
 
 On the mission screen choose **Online**, then Host or Join and use the six-letter code. Each player needs a compatible
 Quest build and their own matching imported PC game maps. Internet rendezvous and relay depend on an external service;
 two physical headsets on separate networks have not yet been verified. LAN is also supported.
 Each player who joins picks their colour (or team colour in 2v2); taken colours are greyed out.
-All headsets must use the same compatible build. The 0.2.3 round protocol cannot join older Quest builds.
+All headsets must use the same compatible build. The 0.3.0 recovery protocol cannot join older Quest builds.
 
 Select a text field to open the on-screen keyboard. Point at keys and press the right trigger; use **abc** to switch
 from capitals to lowercase. Choose **Done** to close it, then choose **Connect**. The keyboard also works for player
