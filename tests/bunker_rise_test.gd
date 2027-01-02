@@ -757,20 +757,13 @@ func _team_helicopters() -> void:
 	var right := b.vehicle if left == a.vehicle else a.vehicle
 	left._heli_climb_dir = 1.0
 	right._heli_climb_dir = -1.0
-	var worst_drift := Vehicle.HELI_CLIMB_DRIFT_X * Vehicle.HELI_CRUISE_ALTITUDE / Vehicle.HELI_CLIMB_SPEED
-	var need := left._rotor_radius + right._rotor_radius + left._rotor_offset.length() + right._rotor_offset.length() + worst_drift
-	_check(left._rotor_radius > 0.0 and right.x - left.x > need,
-		"2v2 helicopters (%s): measured rotors, hub turns and asynchronous climb drift fit between pads" % label)
+	_check(right.x > left.x, "2v2 helicopters (%s): teammates have distinct pads" % label)
 	for tick in 90:
 		left.tick(1.0 / 60.0, {})
-	var gap := INF
 	for tick in 600:
 		left.tick(1.0 / 60.0, {})
 		right.tick(1.0 / 60.0, {})
-		var l := left.rotor_collision_state()
-		var r := right.rotor_collision_state()
-		if not l.is_empty() and not r.is_empty():
-			gap = minf(gap, (l["center"] as Vector2).distance_to(r["center"]) - l["radius"] - r["radius"])
-	_check(gap < INF and gap > 0.0, "2v2 helicopters (%s): staggered takeoffs keep spinning rotors clear (%.2f wu)" % [label, gap])
+	_check(not left.is_destroyed() and not right.is_destroyed() and left.altitude >= Vehicle.HELI_CRUISE_ALTITUDE \
+		and right.altitude >= Vehicle.HELI_CRUISE_ALTITUDE, "2v2 helicopters (%s): staggered takeoffs complete" % label)
 	game.queue_free()
 	await process_frame

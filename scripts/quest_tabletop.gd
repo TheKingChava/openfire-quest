@@ -26,6 +26,7 @@ const REVERSE_KEEP := deg_to_rad(120.0)
 ## The pre-option Quest default is the common baseline in both graphics modes.
 const EYE_RESOLUTION := 1.30
 const CHASE_SCALE := 0.25
+const SPAWN_PAN_SPEED := 1.2  # metres per second
 ## Startup panel width; during a match its full width matches the map's long edge.
 const PANEL_WIDTH := 1.2
 ## Seconds between scroll steps while the right stick is held on the screen.
@@ -36,6 +37,8 @@ var right_controller: XRController3D
 var _button_states := {}
 var _pool_direction := ""
 var _game: Node3D
+var _spawn_focus := false
+var _centered_table := false
 var _panel: MeshInstance3D
 var _panel_placed := false
 var _map_half := Vector3.ONE
@@ -236,6 +239,8 @@ func _report_eye_resolution(xr: OpenXRInterface) -> void:
 
 func place_game(game: Node3D) -> void:
 	_game = game
+	_spawn_focus = false
+	_centered_table = false
 	_dock_frame_locked = false
 	_grip_count = 0
 	_dock_edge = Vector3.ZERO
@@ -300,12 +305,20 @@ static func chase_pose(space: Transform3D, at: Vector3, heading: float, head: Ve
 	return Transform3D(rotation, eye - rotation * head)
 
 
-func _update_view(delta: float) -> void:
+func _update_view(_delta: float) -> void:
 	if _origin == null:
 		return
 	var vehicle := _local_vehicle()
+	_update_respawn_focus(vehicle)
 	var chasing := _chase_requested and vehicle != null
 	if chasing != _chasing:
+		if not chasing and is_instance_valid(_game) and _game is Game:
+			for seat: Game.Seat in (_game as Game).seats:
+				if seat.local and is_instance_valid(seat.vehicle):
+					_follow_at = _chase_vehicle_transform(seat.vehicle).origin
+					_follow_at.y = 0.0
+					_centered_table = true
+					break
 		_chasing = chasing
 		_chase_recenter_pending = false
 		_panel_placed = false
@@ -320,7 +333,7 @@ func _update_view(delta: float) -> void:
 			_request_spawn()
 			var head_pose := _head_pose()
 			if head_pose != null:
-				spawn_from_head(head_pose.get_adjusted_transform())
+				spawn_from_head(head_pose.get_adjusted_transform(), true)
 				if _panel != null:
 					_panel.visible = true
 		else:
@@ -328,10 +341,26 @@ func _update_view(delta: float) -> void:
 			_recenter_chase(vehicle)
 	if not _chasing:
 		return
-	var blend := 1.0 - exp(-4.0 * minf(delta, 0.1))
-	_chase_yaw = lerp_angle(_chase_yaw, _yaw - vehicle.heading - _chase_head_yaw, blend)
-	var pose := chase_pose(_game.transform, vehicle.position, vehicle.heading, _chase_head_origin, _chase_yaw)
-	_origin.transform = Transform3D(pose.basis, _origin.position.lerp(pose.origin, blend))
+	var drawn := _chase_vehicle_transform(vehicle)
+	var heading := atan2(-drawn.basis.z.x, drawn.basis.z.z)
+	_chase_yaw = _yaw - heading - _chase_head_yaw
+	_origin.transform = chase_pose(_game.transform, drawn.origin, heading, _chase_head_origin, _chase_yaw)
+
+
+func _chase_vehicle_transform(vehicle: Vehicle) -> Transform3D:
+	if vehicle.is_inside_tree() and vehicle.is_physics_interpolated_and_enabled():
+		return _game.global_transform.affine_inverse() * vehicle.get_global_transform_interpolated()
+	return vehicle.transform
+
+
+func _update_respawn_focus(vehicle: Vehicle) -> void:
+	if vehicle != null:
+		_spawn_focus = false
+	elif is_instance_valid(_game) and _game is Game:
+		for seat: Game.Seat in (_game as Game).seats:
+			if seat.local and seat.has_pad and seat.state == Game.State.DEAD:
+				_spawn_focus = true
+				break
 
 
 func _head_pose() -> XRPose:
@@ -352,8 +381,10 @@ func _recenter_chase(vehicle: Vehicle) -> void:
 	var head := _tracked_head()
 	_chase_head_origin = head.origin
 	_chase_head_yaw = atan2(head.basis.z.x, head.basis.z.z)
-	_chase_yaw = _yaw - vehicle.heading - _chase_head_yaw
-	_origin.transform = chase_pose(_game.transform, vehicle.position, vehicle.heading, _chase_head_origin, _chase_yaw)
+	var drawn := _chase_vehicle_transform(vehicle)
+	var heading := atan2(-drawn.basis.z.x, drawn.basis.z.z)
+	_chase_yaw = _yaw - heading - _chase_head_yaw
+	_origin.transform = chase_pose(_game.transform, drawn.origin, heading, _chase_head_origin, _chase_yaw)
 	_chase_recenter_pending = false
 	_panel_placed = false
 
@@ -371,7 +402,7 @@ func _request_spawn() -> void:
 
 
 ## Use the actual room-space headset heading, not the XR origin's initial direction.
-func spawn_from_head(head: Transform3D) -> void:
+func spawn_from_head(head: Transform3D, keep_rotation: bool = false) -> void:
 	var forward := -head.basis.z * Vector3(1, 0, 1)
 	if forward.length_squared() < 0.01:
 		forward = head.basis.y * Vector3(1, 0, 1)
@@ -379,11 +410,12 @@ func spawn_from_head(head: Transform3D) -> void:
 		return
 	forward = forward.normalized()
 	# With the vehicle held at the centre it starts at arm's length; otherwise the whole of the map starts ahead.
-	var half := 0.0 if bool(Progress.setting(FOLLOW_SETTING, false)) else _playable_half.z * table_scale()
+	var half := 0.0 if bool(Progress.setting(FOLLOW_SETTING, false)) or _spawn_focus or _centered_table else _playable_half.z * table_scale()
 	var distance := maxf(0.85, half + 0.25)
 	_table_position = head.origin + forward * distance
 	_table_position.y = head.origin.y - 0.65
-	_yaw = atan2(-forward.x, -forward.z)
+	if not keep_rotation:
+		_yaw = atan2(-forward.x, -forward.z)
 	_dock_frame_locked = false
 	_needs_spawn = false
 	_dock_edge = Vector3.ZERO
@@ -499,9 +531,20 @@ func _table_frame() -> Transform3D:
 func _update_follow(delta: float) -> void:
 	if not is_instance_valid(_game) or _chasing:
 		return
+	var vehicle := _local_vehicle()
+	_update_respawn_focus(vehicle)
 	var target := _playable_center
+	if _spawn_focus:
+		for seat: Game.Seat in (_game as Game).seats:
+			if seat.local and seat.has_pad:
+				target = MapWorld.to_3d(seat.pad.x, seat.pad.y)
+				break
+		if not _follow_at.is_equal_approx(target):
+			_follow_at = _follow_at.move_toward(target, SPAWN_PAN_SPEED / table_scale() * minf(delta, 0.1))
+			_apply()
+		return
 	if bool(Progress.setting(FOLLOW_SETTING, false)):
-		var vehicle := _local_vehicle()
+		_centered_table = false
 		if vehicle != null:
 			if vehicle.is_inside_tree() and vehicle.is_physics_interpolated_and_enabled():
 				target = _game.global_transform.affine_inverse() * vehicle.get_global_transform_interpolated().origin
@@ -517,6 +560,8 @@ func _update_follow(delta: float) -> void:
 			return
 		_follow_at = target
 		_apply()
+		return
+	if _centered_table:
 		return
 	if _follow_at.is_equal_approx(target):
 		return

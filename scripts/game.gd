@@ -1020,9 +1020,6 @@ func _physics_process(dt: float) -> void:
 		if seat.vehicle and not seat.vehicle.drowned:
 			all.append(seat.vehicle)
 	all.append_array(wrecks)
-	var rotor_previous := {}
-	for v: Vehicle in all:
-		rotor_previous[v] = v.rotor_collision_state()
 	for seat in seats:
 		if seat.state == State.POOL:
 			seat.pool_light = mini(seat.pool_light + MotorPool.LIGHT_STEP, MotorPool.LIT)
@@ -1065,7 +1062,6 @@ func _physics_process(dt: float) -> void:
 				seat.view.fade_out()
 			if seat.lower_tick >= LOWER_POOL_TICK:
 				_enter_pool(seat, "Back in the bunker.")
-	Vehicle.collide_rotors(rotor_previous, all)
 	_update_flags()
 	var alive: Array = []
 	for seat in seats:
@@ -2007,13 +2003,29 @@ func _update_views() -> void:
 	if _fog:
 		for seat in seats:
 			if (seat.local or (team_match() and same_team(seat.team, 0 if mode == Mode.HOST else local_slot))) and seat.vehicle and not seat.vehicle.is_destroyed():
-				_fog.reveal(Vector2(seat.vehicle.x, seat.vehicle.z), FogOfWar.HELI_SIGHT_RADIUS if seat.vehicle.kind == "helicopter" else FogOfWar.SIGHT_RADIUS)
+				_fog.reveal(Vector2(seat.vehicle.x, seat.vehicle.z),
+					FogOfWar.HELI_SIGHT_RADIUS if seat.vehicle.kind == "helicopter" else FogOfWar.SIGHT_RADIUS, seat.slot)
 
 
 ## Where this screen hears from (`Audio.set_ears`), each frame: one view hears with two ears ten px either side of its
 ## point (`dword_44A0D0`); two views (hotseat) one ear each, the left pane's on the left speaker (`sub_40F2A0`,
 ## `sub_40F2E0`).
 func _update_ears() -> void:
+	if quest_controls != null:
+		# The hidden desktop camera follows room-space geometry; sound sources stay in map coordinates.
+		for seat in seats:
+			if not seat.local:
+				continue
+			var at := MapWorld.to_3d(seat.pad.x, seat.pad.y)
+			var vehicle := seat.vehicle
+			if is_instance_valid(vehicle) and not vehicle.is_destroyed() and seat.state in [State.LAUNCHING, State.DRIVING, State.LOWERING]:
+				at = vehicle.sound_at()
+			var ear := SoundMix.px(at)
+			var spread := Vector3(SoundMix.EAR_SPREAD_PX, 0.0, 0.0)
+			audio.set_ears(ear - spread, ear + spread)
+			return
+		audio.set_ears(null, null)
+		return
 	var views: Array[FollowCamera] = []
 	for seat in seats:
 		if seat.view:
@@ -2054,6 +2066,21 @@ func _hold_loops(on: bool) -> void:
 		audible_drones = hazards._drones.filter(func(d: Dictionary) -> bool: return _fog.is_explored(d["pos"]))
 	if not on or audible_drones.is_empty():
 		audio.hold("drones", "")
+		return
+	if quest_controls != null:
+		var ear: Variant = audio.mix.ears[0]
+		if ear == null:
+			audio.hold("drones", "")
+			return
+		var nearest := INF
+		for drone in audible_drones:
+			var p: Vector2 = drone["pos"]
+			var at := MapWorld.to_3d(p.x, p.y, Hazards.DRONE_ALTITUDE)
+			var distance := SoundMix.px(at).distance_squared_to(ear)
+			if distance < nearest:
+				nearest = distance
+				_hum_left = at
+		audio.hold("drones", "DRONE", _hum_left)
 		return
 	var views: Array[FollowCamera] = []
 	for seat in seats:

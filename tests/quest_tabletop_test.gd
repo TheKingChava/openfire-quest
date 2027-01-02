@@ -243,8 +243,197 @@ func _initialize() -> void:
 	_test_tracked_spawn_path()
 	await _test_controller_path()
 	await _test_original_shadow_path()
+	await _test_chase_lock()
 	_test_resolution_selection()
 	_finish()
+
+func _test_chase_lock() -> void:
+	var setting: Variant = Progress.setting(Tabletop.FOLLOW_SETTING, false)
+	var controls := Tabletop.new()
+	controls.process_mode = Node.PROCESS_MODE_DISABLED
+	root.add_child(controls)
+	var headset := SubViewport.new()
+	controls.add_child(headset)
+	var origin := XROrigin3D.new()
+	headset.add_child(origin)
+	var camera := XRCamera3D.new()
+	origin.add_child(camera)
+	camera.current = false
+	controls._origin = origin
+	controls._camera = camera
+	var head := XRPositionalTracker.new()
+	head.type = XRServer.TRACKER_CAMERA
+	head.name = "head"
+	XRServer.add_tracker(head)
+	var neutral := Transform3D(Basis(Vector3.UP, 0.8), Vector3(2, 1.6, -3))
+	head.set_pose("default", neutral, Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_HIGH)
+	var game := Game.new()
+	game.process_mode = Node.PROCESS_MODE_DISABLED
+	root.add_child(game)
+	var seat := Game.Seat.new()
+	seat.local = true
+	seat.has_pad = false
+	seat.state = Game.State.DRIVING
+	var vehicle := Vehicle.new()
+	vehicle.health = 100.0
+	seat.vehicle = vehicle
+	game.add_child(vehicle)
+	game.seats = [seat]
+	controls.place_game(game)
+	controls.frame_map(AABB(Vector3(-256, 0, -256), Vector3(512, 0, 512)))
+	controls._yaw = 0.7
+	controls._chase_requested = true
+	controls._update_view(1.0 / 72.0)
+	for follow in [false, true]:
+		Progress.set_setting(Tabletop.FOLLOW_SETTING, follow)
+		for kind in ["jeep", "tank", "asv", "helicopter"]:
+			vehicle.kind = kind
+			var locked := true
+			for direction in [-1.0, 1.0]:
+				for turn in [-1.0, 1.0]:
+					for frame in 90:
+						var heading: float = turn * float(frame) * 0.04
+						vehicle.position = MapWorld.to_3d(direction * float(frame) * 0.15, direction * 10.0,
+							Vehicle.HELI_CRUISE_ALTITUDE if kind == "helicopter" else 0.0)
+						vehicle.x = vehicle.position.x
+						vehicle.z = -vehicle.position.z
+						vehicle.rotation = Vector3(0, -heading, 0)
+						vehicle.heading = heading
+						controls._update_view(1.0 / 72.0)
+						controls._update_follow(1.0 / 72.0)
+						var forward := (game.basis * MapWorld.to_3d(sin(heading), cos(heading))).normalized()
+						var target := game.transform * vehicle.position
+						var eye := origin.transform * neutral.origin
+						var offset := eye - target
+						var facing := (origin.basis * -neutral.basis.z * Vector3(1, 0, 1)).normalized()
+						locked = locked and absf(offset.dot(forward) + 2.5) < 0.01 \
+							and absf(offset.dot(forward.cross(Vector3.UP))) < 0.01 \
+							and absf(offset.y - 1.2) < 0.01 and facing.dot(forward) > 0.999
+			_check(locked, "%s chase stays behind through forward/reverse and left/right turns, tabletop follow %s" % [kind, follow])
+	var before := origin.transform
+	var lean := neutral
+	lean.origin += Vector3(0.2, 0.1, -0.1)
+	lean.basis = Basis(Vector3.UP, 1.2)
+	head.set_pose("default", lean, Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_HIGH)
+	controls._update_view(1.0 / 72.0)
+	_check(origin.transform.is_equal_approx(before), "locked chase still leaves natural tracked head lean and rotation independent")
+	head.set_pose("default", neutral, Vector3.ZERO, Vector3.ZERO, XRPose.XR_TRACKING_CONFIDENCE_HIGH)
+	for follow in [false, true]:
+		Progress.set_setting(Tabletop.FOLLOW_SETTING, follow)
+		for kind in ["jeep", "tank", "asv", "helicopter"]:
+			vehicle.kind = kind
+			var coherent := true
+			for cycle in 3:
+				vehicle.position += Vector3(20, 0, -10)
+				vehicle.x = vehicle.position.x
+				vehicle.z = -vehicle.position.z
+				controls._chase_requested = true
+				controls._update_view(1.0 / 72.0)
+				var zoom := controls._zoom
+				var yaw := controls._yaw
+				controls.toggle_view()
+				controls._update_view(1.0 / 72.0)
+				controls._update_follow(1.0 / 72.0)
+				var at := vehicle.position
+				at.y = 0.0
+				coherent = coherent and not controls._chasing and (game.transform * at).distance_to(controls._table_position) < 0.01 \
+					and is_equal_approx(controls._zoom, zoom) and is_equal_approx(controls._yaw, yaw) \
+					and controls._table_position.distance_to(neutral.origin) < 1.2
+			_check(coherent, "%s repeated chase/tabletop switches stay near vehicle and preserve scale/rotation, follow %s" % [kind, follow])
+	_test_respawn_flow(controls, game, vehicle, seat)
+	await _test_interpolated_chase(controls, game, vehicle)
+	XRServer.remove_tracker(head)
+	game.hazards._engine.free()
+	for node: Node in [game.terrain, game.fx, game.projectiles, game.turrets, game.troops, game.hazards,
+			game.audio, game._ui, game.track_marks]:
+		node.free()
+	game.free()
+	controls.free()
+	Progress.set_setting(Tabletop.FOLLOW_SETTING, setting)
+	await process_frame
+
+func _test_interpolated_chase(controls: Tabletop, game: Game, vehicle: Vehicle) -> void:
+	vehicle.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_ON
+	controls._chase_requested = true
+	controls._update_view(0.0)
+	for follow in [false, true]:
+		Progress.set_setting(Tabletop.FOLLOW_SETTING, follow)
+		for kind in ["jeep", "tank", "asv", "helicopter"]:
+			vehicle.kind = kind
+			var locked := true
+			for frame in 32:
+				await physics_frame
+				vehicle.position = MapWorld.to_3d(float(frame) * 0.15, 10.0 if frame < 16 else -10.0,
+					Vehicle.HELI_CRUISE_ALTITUDE if kind == "helicopter" else 0.0)
+				vehicle.rotation = Vector3(0, float(frame) * (0.08 if frame < 16 else -0.08), 0)
+				vehicle.heading = -vehicle.rotation.y
+				await process_frame
+				controls._update_view(1.0 / 72.0)
+				var drawn := vehicle.get_global_transform_interpolated()
+				var forward := (-drawn.basis.z * Vector3(1, 0, 1)).normalized()
+				var eye := controls._origin.transform * controls._chase_head_origin
+				var offset := eye - drawn.origin
+				locked = locked and absf(offset.dot(forward) + 2.5) < 0.01 \
+					and absf(offset.dot(forward.cross(Vector3.UP))) < 0.01 and absf(offset.y - 1.2) < 0.01
+			_check(locked, "%s chase stays behind the rendered interpolated vehicle through physics turns, follow %s" % [kind, follow])
+
+func _test_respawn_flow(controls: Tabletop, game: Game, vehicle: Vehicle, seat: Game.Seat) -> void:
+	var remote := Game.Seat.new()
+	remote.local = false
+	remote.pad = Vector2(-180, -120)
+	game.seats = [remote, seat]
+	seat.has_pad = true
+	seat.pad = Vector2(180, 120)
+	var spawn := MapWorld.to_3d(seat.pad.x, seat.pad.y)
+	for follow in [false, true]:
+		Progress.set_setting(Tabletop.FOLLOW_SETTING, follow)
+		for kind in ["jeep", "tank", "asv", "helicopter"]:
+			vehicle.kind = kind
+			for chase in [false, true]:
+				vehicle.health = 100.0
+				vehicle.position = MapWorld.to_3d(-180, -80)
+				vehicle.x = -180
+				vehicle.z = -80
+				seat.state = Game.State.DRIVING
+				controls._chase_requested = chase
+				controls._update_view(1.0 / 72.0)
+				controls._follow_at = vehicle.position
+				var death := vehicle.position
+				vehicle.health = 0.0
+				seat.state = Game.State.DEAD
+				controls._update_view(1.0 / 72.0)
+				var centred := not controls._chasing and controls._follow_at.distance_to(death) < 0.01
+				controls._update_follow(1.0 / 72.0)
+				var smooth := controls._follow_at.distance_to(spawn) < death.distance_to(spawn) \
+					and controls._follow_at.distance_to(spawn) > 1.0
+				seat.state = Game.State.POOL
+				for frame in 360:
+					controls._update_view(1.0 / 72.0)
+					controls._update_follow(1.0 / 72.0)
+				var held := controls._follow_at.distance_to(spawn) < 0.01
+				seat.state = Game.State.LAUNCHING
+				vehicle.health = 100.0
+				vehicle.position = spawn
+				vehicle.x = seat.pad.x
+				vehicle.z = seat.pad.y
+				controls._update_view(1.0 / 72.0)
+				controls._update_follow(1.0 / 72.0)
+				held = held and not controls._chasing and controls._follow_at.distance_to(spawn) < 0.01
+				seat.state = Game.State.DRIVING
+				controls._update_view(1.0 / 72.0)
+				_check(centred and smooth and held and controls._chasing == chase,
+					"%s death starts at vehicle, pans to own spawn, holds through lift and restores chosen view (chase %s, follow %s)" % [kind, chase, follow])
+	seat.state = Game.State.DEAD
+	vehicle.health = 0.0
+	controls._chase_requested = true
+	controls._update_view(1.0 / 72.0)
+	controls.toggle_view()
+	controls._update_view(1.0 / 72.0)
+	seat.state = Game.State.DRIVING
+	vehicle.health = 100.0
+	controls._update_view(1.0 / 72.0)
+	_check(not controls._chasing and not controls._chase_requested,
+		"changing view preference during respawn cancels automatic chase restoration")
 
 
 func _test_resolution_selection() -> void:
@@ -610,8 +799,8 @@ func _test_controller_path() -> void:
 	_check(controls._chase_requested, "vehicle selection preserves selected chase mode")
 	_check(not controls._needs_spawn and dispatcher.visible and controls._panel.visible and controls._panel_placed,
 		"chase-to-selection immediately shows the refreshed table and selector without gripping or resizing")
-	_check(((dispatcher.transform * controls._playable_center - head_pose.origin) * Vector3(1, 0, 1)).normalized().is_equal_approx(-head_pose.basis.z),
-		"returning from recentered chase puts the tabletop ahead of the seated player")
+	_check(((dispatcher.transform * controls._follow_at - head_pose.origin) * Vector3(1, 0, 1)).normalized().is_equal_approx(-head_pose.basis.z),
+		"returning from recentered chase puts the focused vehicle ahead of the seated player")
 	await _test_follow_and_wrist(controls, dispatcher, tank, seat, world, stats, trackers[0], trackers[1])
 	var configured := {"opened": false}
 	dispatcher.configure_requested.connect(func() -> void: configured["opened"] = true)
@@ -772,11 +961,17 @@ func _test_follow_and_wrist(controls: Tabletop, dispatcher: Game, tank: Vehicle,
 	seat.has_pad = true
 	seat.pad = Vector2(-20, 60)
 	seat.state = Game.State.DEAD
+	var death_focus := controls._follow_at
+	var spawn_focus := MapWorld.to_3d(seat.pad.x, seat.pad.y)
 	controls._update_follow(1.0 / 120.0)
-	_check((dispatcher.transform * MapWorld.to_3d(seat.pad.x, seat.pad.y)).is_equal_approx(table),
-		"death immediately centers the map on the local spawn point")
+	_check(not controls._follow_at.is_equal_approx(spawn_focus)
+		and controls._follow_at.distance_to(spawn_focus) < death_focus.distance_to(spawn_focus),
+		"death begins a smooth pan toward the local spawn instead of jumping")
 	seat.state = Game.State.POOL
-	controls._update_follow(1.0 / 120.0)
+	var pan_frames := ceili(controls._follow_at.distance_to(spawn_focus) * controls.table_scale()
+		/ Tabletop.SPAWN_PAN_SPEED * 120.0) + 2
+	for frame in pan_frames:
+		controls._update_follow(1.0 / 120.0)
 	_check((dispatcher.transform * MapWorld.to_3d(seat.pad.x, seat.pad.y)).is_equal_approx(table),
 		"the map stays centered on spawn while choosing another vehicle")
 	seat.state = Game.State.DRIVING

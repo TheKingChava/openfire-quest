@@ -3,6 +3,7 @@ extends "res://tests/test_base.gd"
 
 func _initialize() -> void:
 	await process_frame
+	_test_repeated_reveal()
 	OriginalArt.use(false)
 	var arena := RfmMap.blank()
 	arena.tiles.fill(1)
@@ -123,6 +124,38 @@ func _initialize() -> void:
 		node.free()
 	game.free()
 	_finish()
+
+func _test_repeated_reveal() -> void:
+	var fog := FogOfWar.new()
+	root.add_child(fog)
+	fog.setup(Rect2i(0, 0, MapWorld.COLS, MapWorld.ROWS))
+	var first := Vector2(-100.3, 60.17)
+	var second := Vector2(100.11, -60.43)
+	fog.reveal(first, FogOfWar.HELI_SIGHT_RADIUS, 0)
+	fog.reveal(second, FogOfWar.HELI_SIGHT_RADIUS, 2)
+	var version := fog.version
+	var image := fog._mask_image.get_data()
+	for frame in 60:
+		fog.reveal(first, FogOfWar.HELI_SIGHT_RADIUS, 0)
+		fog.reveal(second, FogOfWar.HELI_SIGHT_RADIUS, 2)
+	_check(fog.version == version and fog._mask_image.get_data() == image,
+		"stationary teammates do not repeatedly upload unchanged shared fog")
+	for frame in 2:
+		fog.reveal(first, FogOfWar.HELI_SIGHT_RADIUS)
+		fog.reveal(second, FogOfWar.HELI_SIGHT_RADIUS)
+	_check(fog.version == version, "quantized feather pixels do not produce false fog changes")
+	first.x += MapWorld.TILE
+	fog.reveal(first, FogOfWar.HELI_SIGHT_RADIUS, 0)
+	_check(fog.version > version and fog.is_explored(first) and fog.is_explored(second),
+		"moving one teammate reveals new ground without losing the other teammate's exploration")
+	fog._update_coverage()
+	_check(fog._has_unexplored(0, 0, MapWorld.COLS, MapWorld.ROWS),
+		"broad geometry bounds remain concealed while any covered tile is unexplored")
+	fog.reveal(Vector2.ZERO, MapWorld.COLS)
+	fog._update_coverage()
+	_check(not fog._has_unexplored(0, 0, MapWorld.COLS, MapWorld.ROWS),
+		"broad geometry coverage updates after the remaining ground is revealed")
+	fog.free()
 
 
 func _check_surface_pixels(fog: FogOfWar) -> void:

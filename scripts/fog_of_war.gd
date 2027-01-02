@@ -28,6 +28,9 @@ var _geometry := {}
 var _hidden := {}
 var _lights := {}
 var _hidden_lights := {}
+var _terrain_changed := true
+var _coverage := PackedInt32Array()
+var _coverage_version := -1
 
 
 ## `area` is the part of the map (in tiles) that gets covered.
@@ -36,6 +39,9 @@ func setup(area: Rect2i) -> void:
 	_cells = area
 	explored.resize(MapWorld.COLS * MapWorld.ROWS)
 	explored.fill(0)
+	_coverage.resize((MapWorld.COLS + 1) * (MapWorld.ROWS + 1))
+	_coverage.fill(0)
+	_coverage_version = -1
 	_image = Image.create(MapWorld.COLS, MapWorld.ROWS, false, Image.FORMAT_RGBA8)
 	_image.fill(Color(0.62, 0.66, 0.7))
 	texture = ImageTexture.create_from_image(_image)
@@ -67,6 +73,8 @@ func _track_node(node: Node) -> void:
 			ancestor = ancestor.get_parent()
 		if node is GeometryInstance3D:
 			_geometry[node] = true
+			if (get_parent() as Game).terrain.is_ancestor_of(node):
+				_terrain_changed = true
 		else:
 			_lights[node] = true
 
@@ -89,23 +97,20 @@ func _cull_geometry() -> void:
 		return
 	var game := get_parent() as Game
 	var terrain := game.terrain
-	var skip := {}
-	for item in terrain._props.values():
-		skip[item] = true
-	for item in terrain._batches.values():
-		skip[item] = true
+	if _terrain_changed:
+		for item in terrain._props.values() + terrain._batches.values():
+			if _hidden.has(item):
+				item.layers = _hidden[item]
+				_hidden.erase(item)
+			_geometry.erase(item)
+		_terrain_changed = false
+	_update_coverage()
 	var inverse := game.global_transform.affine_inverse()
 	for item: GeometryInstance3D in _geometry.keys():
 		if original and terrain.is_ancestor_of(item):
 			if _hidden.has(item):
 				item.layers = _hidden[item]
 				_hidden.erase(item)
-			continue
-		if skip.has(item):
-			if _hidden.has(item):
-				item.layers = _hidden[item]
-				_hidden.erase(item)
-			_geometry.erase(item)
 			continue
 		if item.get_parent() == terrain and \
 				(item.name.begins_with("Chunk_") or item.name in ["Water", "SeaFloor", "Kerbs"]):
@@ -116,13 +121,8 @@ func _cull_geometry() -> void:
 		var row_start := floori((bounds.position.z + MapWorld.HALF) / MapWorld.TILE)
 		var row_end := floori((bounds.end.z + MapWorld.HALF) / MapWorld.TILE)
 		var hidden := private_online and (col_start < 0 or row_start < 0 or col_end >= MapWorld.COLS or row_end >= MapWorld.ROWS)
-		for row in range(maxi(0, row_start), mini(MapWorld.ROWS - 1, row_end) + 1):
-			for col in range(maxi(0, col_start), mini(MapWorld.COLS - 1, col_end) + 1):
-				if explored[row * MapWorld.COLS + col] == 0:
-					hidden = true
-					break
-			if hidden:
-				break
+		hidden = hidden or _has_unexplored(maxi(0, col_start), maxi(0, row_start),
+			mini(MapWorld.COLS, col_end + 1), mini(MapWorld.ROWS, row_end + 1))
 		if hidden and not _hidden.has(item):
 			_hidden[item] = item.layers
 			item.layers = 0
@@ -140,6 +140,27 @@ func _cull_geometry() -> void:
 				light.light_cull_mask = _hidden_lights[light]
 				_hidden_lights.erase(light)
 
+## Broad clutter bounds must not scan thousands of map cells on every rendered frame.
+func _update_coverage() -> void:
+	if _coverage_version == version:
+		return
+	var stride := MapWorld.COLS + 1
+	for row in MapWorld.ROWS:
+		var count := 0
+		for col in MapWorld.COLS:
+			count += explored[row * MapWorld.COLS + col]
+			_coverage[(row + 1) * stride + col + 1] = _coverage[row * stride + col + 1] + count
+	_coverage_version = version
+
+
+func _has_unexplored(left: int, top: int, right: int, bottom: int) -> bool:
+	if right <= left or bottom <= top:
+		return false
+	var stride := MapWorld.COLS + 1
+	var count := _coverage[bottom * stride + right] - _coverage[top * stride + right] \
+		- _coverage[bottom * stride + left] + _coverage[top * stride + left]
+	return count < (right - left) * (bottom - top)
+
 
 func _restore_geometry() -> void:
 	for item: GeometryInstance3D in _hidden:
@@ -153,11 +174,12 @@ func _restore_geometry() -> void:
 
 
 ## Clears the fog within `radius` tiles of a game position.
-func reveal(at: Vector2, radius: int) -> void:
+func reveal(at: Vector2, radius: int, viewer: int = -1) -> void:
 	var centre := Vector2i(floori((at.x + MapWorld.HALF) / MapWorld.TILE), floori((MapWorld.HALF - at.y) / MapWorld.TILE))
-	if _last.get(radius) == centre:
+	var key := Vector2i(radius, viewer)
+	if _last.get(key) == centre:
 		return
-	_last[radius] = centre
+	_last[key] = centre
 	for row in range(maxi(0, centre.y - radius), mini(MapWorld.ROWS, centre.y + radius + 1)):
 		for col in range(maxi(0, centre.x - radius), mini(MapWorld.COLS, centre.x + radius + 1)):
 			var i := row * MapWorld.COLS + col
@@ -175,8 +197,11 @@ func reveal(at: Vector2, radius: int) -> void:
 				continue
 			var distance := Vector2((col + 0.5) / MASK_SCALE, (row + 0.5) / MASK_SCALE).distance_to(tile_at)
 			var opacity := smoothstep(radius - FEATHER, radius + FEATHER, distance)
-			if opacity < previous:
-				_mask_image.set_pixel(col, row, Color(1, 1, 1, opacity))
+			if opacity >= previous:
+				continue
+			var colour := Color(1, 1, 1, opacity)
+			if roundi(colour.a * 255.0) < roundi(previous * 255.0):
+				_mask_image.set_pixel(col, row, colour)
 				_dirty = true
 	if _dirty:
 		_dirty = false

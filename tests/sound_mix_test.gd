@@ -18,10 +18,93 @@ func _initialize() -> void:
 	_shared_level()
 	_limits()
 	_out_of_earshot()
+	await _quest_ears()
 	_sides()
 	await _gate_shut()
 	await _audio()
 	_finish()
+
+func _quest_ears() -> void:
+	var tabletop := Audio.tabletop
+	Audio.tabletop = true
+	var game := Game.new()
+	game.process_mode = Node.PROCESS_MODE_DISABLED
+	root.add_child(game)
+	game.add_child(game.audio)
+	var controls := QuestTabletop.new()
+	game.quest_controls = controls
+	var seat := Game.Seat.new()
+	seat.local = true
+	seat.state = Game.State.DRIVING
+	seat.has_pad = true
+	seat.pad = Vector2(220, -220)
+	var view := PlayerView.new()
+	seat.view = view
+	var vehicle := Vehicle.new()
+	vehicle.health = 100.0
+	seat.vehicle = vehicle
+	var remote := Game.Seat.new()
+	remote.local = false
+	game.seats = [remote, seat]
+	for kind in ["helicopter", "tank", "jeep", "asv"]:
+		vehicle.kind = kind
+		vehicle.altitude = Vehicle.HELI_CRUISE_ALTITUDE if kind == "helicopter" else 0.0
+		var stable := true
+		var records := ["HELI" if kind == "helicopter" else ("JEEPIDLE" if kind == "jeep" else "TREAD"),
+			"CANNON" if kind in ["helicopter", "tank"] else ("THROW1" if kind == "jeep" else "MISSILE")]
+		for at: Vector2 in [Vector2.ZERO, Vector2(240, 0), Vector2(-240, 0), Vector2(0, 240),
+				Vector2(0, -240), Vector2(240, -240), Vector2(-240, 240)]:
+			vehicle.x = at.x
+			vehicle.z = at.y
+			for zoom in [0.25, 6.125, 12.0]:
+				game.transform = Transform3D(Basis(Vector3.UP, 0.8).scaled(Vector3.ONE * zoom * 0.002),
+					Vector3(1.0, 0.7, -1.0))
+				view.camera.snap_to(game.transform * vehicle.sound_at())
+				controls._chasing = zoom == 12.0
+				game._update_ears()
+				for record in records:
+					var voice := game.audio.mix.start(record, SoundMix.px(vehicle.sound_at()))
+					game.audio.mix.mix()
+					stable = stable and voice.gain_left == 0x10000 and voice.gain_right == 0x10000 \
+						and voice.channel >= 0 and not voice.ended
+					game.audio.mix.end(voice)
+		_check(stable, "Quest %s engine and weapons stay full gain at center, edges and corners across zoom and chase" % kind)
+	var distant := game.audio.mix.start("BOOM", SoundMix.px(vehicle.sound_at() + Vector3(150, 0, 0)))
+	game.audio.mix.mix()
+	_check(distant.gain_left > 0 and distant.gain_left < 0x10000,
+		"Quest still attenuates distant battlefield sounds")
+	game.audio.mix.end(distant)
+	var near_drone := Vector2(vehicle.x + 4.0, vehicle.z)
+	game.hazards._drones = [{"pos": Vector2.ZERO}, {"pos": near_drone}]
+	game._hold_loops(true)
+	_check(game._hum_left.is_equal_approx(MapWorld.to_3d(near_drone.x, near_drone.y, Hazards.DRONE_ALTITUDE)),
+		"Quest drone hum selects the drone nearest the vehicle, not the room-space camera")
+	seat.state = Game.State.POOL
+	game._update_ears()
+	var centre: Vector3 = (game.audio.mix.ears[0] + game.audio.mix.ears[1]) * 0.5
+	_check(centre.is_equal_approx(SoundMix.px(MapWorld.to_3d(seat.pad.x, seat.pad.y))),
+		"Quest hears from its own spawn while choosing another vehicle")
+	game.quest_controls = null
+	game._update_ears()
+	var desktop := view.camera.ear_px()
+	_check(game.audio.mix.ears[0].is_equal_approx(desktop - Vector3(SoundMix.EAR_SPREAD_PX, 0, 0))
+		and game.audio.mix.ears[1].is_equal_approx(desktop + Vector3(SoundMix.EAR_SPREAD_PX, 0, 0)),
+		"non-Quest games retain the desktop camera listener")
+	vehicle.free()
+	controls.free()
+	for node: Node in [view.pool._viewport, view.pool._fade, view.bar._plates.radar,
+			view.bar._plates._live, view.bar._plates._front, view.bar._plates, view.bar._console, view.bar.screen,
+			view.death._wash, view.death._viewport, view.death._skull, view.death._jaw, view.death._row,
+			view.death._original_view]:
+		node.free()
+	for node: Node in [view.camera, view.pool, view.viewport, view.bar, view.death, view._fade]:
+		node.free()
+	view.free()
+	game.hazards._engine.free()
+	for node: Node in [game.terrain, game.fx, game.projectiles, game.turrets, game.troops, game.hazards, game._ui, game.track_marks]:
+		node.free()
+	game.free()
+	Audio.tabletop = tabletop
 
 
 func _records() -> void:

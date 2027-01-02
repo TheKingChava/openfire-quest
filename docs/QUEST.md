@@ -109,12 +109,16 @@ Controller models: [WebXR Input Profiles](../assets/quest_controls_license.txt),
    collect the flag with the jeep, and drive the jeep back to your base.
 3. Click the right stick while driving for chase view. Click again to return to the tabletop. Your head can look around.
    In chase view the dashboard (radar, fuel and ammo) rides on your left wrist.
+   Chase stays behind your vehicle through driving, reversing and turns. Returning to tabletop places it close
+   to your current vehicle without changing the map's rotation or saved zoom.
 4. In an ASV, release both triggers and press B or Y to lay a mine on land. Mines have a cooldown and arm after a delay.
    In an airborne helicopter, B or Y switches shells and missiles; release the button before firing.
 5. Press X to pause and choose **Configure** for settings. Original uses the original's sprites; Open Fire uses its 3D
    graphics. The player's chosen team colour applies to their units. In **Configure → Screen**, turn on
    **Keep vehicle centered** to have the tabletop slide so your vehicle stays in the middle (it never turns or resizes
-   the map). It follows only in tabletop view; after death it centers on your spawn until the next vehicle drives out.
+   the map). It follows only in tabletop view. With either follow setting, death smoothly pans the table to your own
+   spawn and holds it there until the next vehicle comes up. Death in chase first returns to tabletop at the death
+   location, then pans to spawn; chase resumes on the next deployment unless you change the view preference.
    Headset resolution is fixed at **110% on Quest 3** and **80% on Quest 2**. Both graphics modes use the same
    pre-option Quest default baseline (1.30× the runtime recommendation), so switching graphics never changes the eye
    resolution. Experimental resolution choices are removed and their saved values are ignored; other settings stay intact.
@@ -131,6 +135,8 @@ Ground and roads between your base's coloured structures are revealed too; enemy
 Open Fire water and the sea floor obey the same exploration mask as its ground and objects.
 Its fine ground/water grain is mip-filtered to avoid flickering when many texture samples fall inside a headset pixel.
 Configure → Sound has saved **Master Volume**, **Music**, and **Sound Effects** sliders, applied immediately.
+Effects are heard from your vehicle (your spawn while choosing another), independent of tabletop placement, zoom
+or chase view. Your own engines and weapons stay consistent at the map's edges; distant sources still fade.
 Master scales both categories without overwriting their levels. Music includes flag discovery/retrieval and
 intro/victory/end-screen film soundtracks; effects include engines, weapons and explosions. Their On/Off controls
 are independent. Flag cues play near their source level with effects temporarily reduced, while loud victory
@@ -165,11 +171,6 @@ target your vehicle or flag on ground it has not explored. Your sight range is u
 Its ground vehicles keep to the centre of narrow water crossings and avoid reversing into deep water during stuck recovery.
 Flying a helicopter over surrounding **deep** sea continuously for more than **10 seconds** summons the existing
 submarine and its homing missile, even inside the map boundary. Land, shallow water and inland lakes reset the timer.
-Helicopters whose spinning rotor areas collide at compatible heights both explode and fall through the same
-destruction path as a submarine missile hit. Detection uses the selected artwork's rotor dimensions, bank and pitch,
-and swept motion; different flight heights do not collide merely because they overlap from above.
-Changing rotor attitudes are sampled in eight substeps, so very slight rotating grazing contacts remain approximate.
-The host controls these collisions online, including between teammates.
 The sea is identified from the game's deep-water subsquares connected to the outer map edge; shallow inland rivers
 do not count. Other vehicles retain the existing four-second out-of-bounds submarine rule. Online, the host controls
 the submarine and synchronizes it to guests.
