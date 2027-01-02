@@ -121,9 +121,6 @@ const CUSTOM_PREFIX := "custom:"
 var _random_seed := 0
 var _random_maps := {}
 var _mode := Game.Mode.SOLO
-var _war_preset := 0
-var _war_team := 0
-var _war_start: SteelPlate
 var _level := 1
 var _selected: Dictionary = {}
 var _status: Label
@@ -175,11 +172,6 @@ func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
 		var parts := a.trim_prefix("--").split("=", true, 1)
 		_args[parts[0]] = parts[1] if parts.size() > 1 else "true"
-	if OS.has_feature("quest") and OS.has_feature("debug") and FileAccess.file_exists("user://war_profile_request"):
-		RenderingServer.set_render_loop_enabled(false)
-		var profiler := preload("res://scripts/war_profiler.gd").new()
-		get_tree().quit(await profiler.run(get_tree()))
-		return
 	if OS.has_feature("quest"):
 		var tabletop := QuestTabletop.new()
 		tabletop.name = "QuestTabletop"
@@ -301,7 +293,10 @@ func _ready() -> void:
 	elif _args.get("screen", "") == "intro":
 		_show_intro()
 	elif mode_arg == "":
-		_show_title()
+		if DisplayServer.get_name() == "headless":
+			_show_title()
+		else:
+			_show_boot_title()
 	else:
 		_mode = {"solo": Game.Mode.SOLO, "hotseat": Game.Mode.HOTSEAT, "cpu": Game.Mode.VS_CPU, "host": Game.Mode.HOST, "join": Game.Mode.CLIENT}.get(mode_arg, Game.Mode.SOLO)
 		var entry := _map_by_id(_args.get("map", ""))
@@ -378,7 +373,12 @@ func _on_launcher_play() -> void:
 	get_tree().root.gui_embed_subwindows = true
 	_launcher_window(false)
 	_maps = _available_maps()
-	if Intro.wanted():
+	_show_boot_title()
+
+
+func _show_boot_title() -> void:
+	var play_intro := Intro.available() if _quest_tabletop else Intro.wanted()
+	if play_intro:
 		_show_intro()
 	else:
 		_show_title()
@@ -389,6 +389,8 @@ func _show_intro() -> void:
 	var intro := Intro.new()
 	intro.finished.connect(_show_title)
 	add_child(intro)
+	if _quest_tabletop:
+		intro.watch_controllers([_quest_tabletop.left_controller, _quest_tabletop.right_controller])
 
 
 ## The launcher's small portrait window (its logical size times the screen scale), or back to the game's window.
@@ -850,7 +852,6 @@ func _front_menu(new_game: bool) -> void:
 		_plate(bar, "Training", func() -> void: _setup_match(Game.Mode.SOLO), "Training · you alone against the island's defences, level by level")
 		_plate(bar, "Tournament", func() -> void: _setup_match(_local_mode()), "Tournament · two players on one machine, or you against the computer", 1)
 		_plate(bar, "Online", _show_online, "Online · host a game, or join one over the network", 1)
-		_plate(bar, "War", _show_war, "War · two armies, generated maps, solo or up to four humans online")
 		_plate(bar, "Back", _show_title, "Back · to the title")
 		_screen.set_meta("back", _show_title)  # Esc
 	else:
@@ -868,59 +869,6 @@ func _front_menu(new_game: bool) -> void:
 		_screen.add_child(credits)
 	_status = _status_line()
 	_focus(bar.plates[0])
-
-
-func _show_war() -> void:
-	_menu_screen()
-	var bunker := _bunker("War")
-	var content := bunker.content
-	content.add_child(Kit.heading("War", 28))
-	content.add_child(MenuParts.caption("Army and generated map", 18))
-	var choices := []
-	for i in WarRules.TARGETS.size():
-		choices.append("%dv%d · %s" % [WarRules.TARGETS[i], WarRules.TARGETS[i], WarRules.MAP_NAMES[i]])
-	content.add_child(MenuParts.chips(choices, _war_preset, func(i: int) -> void:
-		_war_preset = i
-		_show_war(), 18, "war-size"))
-	content.add_child(MenuParts.caption("Your team", 18))
-	content.add_child(MenuParts.chips(["Team A", "Team B"], _war_team, func(i: int) -> void:
-		_war_team = i
-		_show_war(), 18, "war-team"))
-	content.add_child(Kit.text("Bots fill each army to %d. Up to four humans can choose either team online.\n"
-		% WarRules.TARGETS[_war_preset]
-		+ "Each side has %d units for the match, shared evenly among jeep, tank, ASV and helicopter.\n" % (WarRules.TARGETS[_war_preset] * 3)
-		+ "Choose one of ten team spawns; occupied points cannot be used and each has a five-second cooldown.\n"
-		+ "Win by destroying three enemy flag buildings, returning an enemy flag to your home base,\n"
-		+ "or exhausting the enemy's units. Friendly fire is off.", 18))
-	var bar := _plate_bar()
-	_plate(bar, "Solo", func() -> void:
-		var entry := _war_entry()
-		if not entry.is_empty():
-			_start(entry, Game.Mode.SOLO), "Solo · you and bots")
-	_plate(bar, "Host online", func() -> void:
-		var entry := _war_entry()
-		if not entry.is_empty():
-			_host(entry), "Host · invite up to three humans; bots fill the rest")
-	_plate(bar, "Join online", _show_join, "Join · enter the host's code or address")
-	_plate(bar, "Back", _show_new_game, "Back · to new game")
-	_screen.set_meta("back", _show_new_game)
-	_focus(bar.plates[0])
-
-
-func _war_entry() -> Dictionary:
-	var seed_value := int(Time.get_unix_time_from_system()) ^ Time.get_ticks_msec()
-	var generated := WarMapGenerator.generate(seed_value, WarRules.TARGETS[_war_preset])
-	if generated.is_empty():
-		_set_status("Could not generate the War battlefield.", LAMP_RED)
-		return {}
-	var config := generated.duplicate()
-	config.erase("map")
-	config["preset"] = _war_preset
-	config["teams"] = [_war_team]
-	return {"id": "war:%d:%d" % [seed_value, _war_preset], "name": "War · %dv%d · %s"
-		% [WarRules.TARGETS[_war_preset], WarRules.TARGETS[_war_preset], WarRules.MAP_NAMES[_war_preset]],
-		"playerMode": "2player", "level": 0, "players": 4, "team_mode": false,
-		"rfm": generated["map"], "war": config}
 
 
 ## About (the original's "About Return Fire"; the title's Credits chip): the 1995 team, then this remake's fonts and
@@ -1553,11 +1501,10 @@ func _choose_map(mode: int) -> void:
 			_plate(bar, "Back", back if _lobby.between_rounds else _show_online, "Back · online")
 		else:
 			if mode == Game.Mode.SOLO:
-				_plate(bar, "Switch to vs computer", func() -> void: _choose_map(Game.Mode.VS_CPU), "Switch to vs computer · choose a two-player map and skill").size_flags_stretch_ratio = 1.5
+				_plate(bar, "Switch to vs computer", func() -> void: _choose_map(Game.Mode.VS_CPU), "Switch to vs computer · choose a two-player map and skill")
 			elif mode == Game.Mode.VS_CPU:
-				_plate(bar, "Switch to training", func() -> void: _choose_map(Game.Mode.SOLO), "Switch to training · return to solo maps").size_flags_stretch_ratio = 1.5
+				_plate(bar, "Switch to training", func() -> void: _choose_map(Game.Mode.SOLO), "Switch to training · return to solo maps")
 			_plate(bar, "Online", _show_online, "Online · host or join another Quest")
-			_plate(bar, "War", _show_war, "War · two armies, generated maps, solo or up to four humans online")
 		if _quest_update and not _quest_update.release.is_empty() and not host:
 			_plate(bar, "Update", _show_quest_update, "Update · Open Fire %s is out" % _quest_update.release["version"])
 	var go := _plate(bar, ("Use map" if _lobby.between_rounds else "Host game") if host else "Start", func() -> void:
@@ -2464,12 +2411,15 @@ func _show_quest_update() -> void:
 ## headset, `QuestUpdater`).
 func _build_startup(v: VBoxContainer) -> void:
 	# The intro plays between the launcher and the title. A copy read before there was one lacks it.
-	var intro := MenuParts.chips(["Play", "Skip"], 1 if bool(Progress.setting(Intro.SKIP_SETTING, false)) else 0,
-		func(i: int) -> void: Progress.set_setting(Intro.SKIP_SETTING, i == 1), 16, "intro")
-	if not Intro.available():
-		for c in intro.get_children():
-			(c as BaseButton).disabled = true
-	_setting(v, "Intro", intro, "The original's logos and title film, when the game starts." + ("" if _quest_tabletop else " Any key skips them too."))
+	if _quest_tabletop:
+		_setting(v, "Intro", MenuParts.line("Play", 19), "The original's logos and title film, when the game starts.")
+	else:
+		var intro := MenuParts.chips(["Play", "Skip"], 1 if bool(Progress.setting(Intro.SKIP_SETTING, false)) else 0,
+			func(i: int) -> void: Progress.set_setting(Intro.SKIP_SETTING, i == 1), 16, "intro")
+		if not Intro.available():
+			for c in intro.get_children():
+				(c as BaseButton).disabled = true
+		_setting(v, "Intro", intro, "The original's logos and title film, when the game starts. Any key skips them too.")
 	_setting(v, "Version", MenuParts.line(_display_version(), 19))
 	_setting(v, "Check for updates", _on_off(bool(Progress.setting(Updater.SETTING, true)),
 		func(on: bool) -> void: Progress.set_setting(Updater.SETTING, on), "check_updates"),
@@ -2550,9 +2500,7 @@ func _start(entry: Dictionary, mode: int) -> bool:
 	var lobby: Dictionary = _lobby.match_info if mode in [Game.Mode.HOST, Game.Mode.CLIENT] else {}
 	# Team colours: your own picks (Training: yours against the defences' green), except online, where the joining
 	# player plays in the host's.
-	if entry.has("war") and mode != Game.Mode.CLIENT:
-		TeamPalette.use(lobby.get("colors", TeamPalette.saved().slice(0, 2)))
-	elif _quest_tabletop and mode in [Game.Mode.SOLO, Game.Mode.VS_CPU]:
+	if _quest_tabletop and mode in [Game.Mode.SOLO, Game.Mode.VS_CPU]:
 		TeamPalette.use(TeamPalette.local_colors())
 	elif mode == Game.Mode.SOLO:
 		TeamPalette.use(TeamPalette.training())
@@ -2743,10 +2691,6 @@ func _hall_of_fame_after() -> void:
 
 
 func _continue_after(entry: Dictionary, mode: int) -> void:
-	if entry.has("war"):
-		_back_to_menu("")
-		_show_war()
-		return
 	if mode in [Game.Mode.HOST, Game.Mode.CLIENT]:
 		_lobby.return_to_lobby()
 		return
@@ -2969,8 +2913,6 @@ func _host(entry: Dictionary) -> void:
 	_lobby.open(entry, radio)
 	var sides := OnlineLobby.sides_of(entry)
 	var when := "as soon as the other player is in" if sides <= 2 else "when all %d players are in" % sides
-	if entry.has("war"):
-		when = "when you press Start"
 	_match_summary(parts[1], entry)
 	var bar: PlateBar = parts[2]
 	var copy := _plate(bar, "Copy code", func() -> void:
@@ -2978,11 +2920,9 @@ func _host(entry: Dictionary) -> void:
 			DisplayServer.clipboard_set(_format_code(_radio.code))
 			_set_status("Code copied. Waiting for a player…", Kit.AMBER), "Copy code · to paste in a chat")
 	copy.set_disabled_state(true)
-	var start := _plate(bar, "Start", _lobby._begin if entry.has("war") else func() -> void: pass,
-		"Start · bots fill the armies" if entry.has("war") else "Start · the match starts %s" % when)
+	var start := _plate(bar, "Start", func() -> void: pass, "Start · the match starts %s" % when)
 	start.primary = true
-	_war_start = start if entry.has("war") else null
-	start.set_disabled_state(not _lobby.can_begin() if entry.has("war") else true)
+	start.set_disabled_state(true)
 	bar.set_hint("Host game · the match starts %s" % when)
 	_focus(bar.plates[0])
 	if _args.has("no-radio") or not Rendezvous.available():

@@ -101,6 +101,7 @@ func load_rfm(map: RfmMap) -> void:
 					gates.append(cell)
 				"fuelDepot", "ammoDepot":
 					depots.append({"cell": cell, "kind": item, "owner": int(owner)})
+	cache_rect_solids()
 
 
 # ── per-tile answers ──────────────────────────────────────────────────────────
@@ -666,7 +667,7 @@ const RECT_WORDS := (COLS + 31) / 32
 var _rect_solids := PackedInt64Array()
 
 
-## Conservative War broad phase only; kind, ownership, crushing and exact polygons still use the normal test.
+## Conservative broad phase; kind, ownership, crushing and exact polygons still use the normal test.
 func cache_rect_solids() -> void:
 	_rect_solids.resize(ROWS * RECT_WORDS)
 	_rect_solids.fill(0)

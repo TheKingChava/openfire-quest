@@ -448,6 +448,47 @@ After `--`; the full list is at the top of `scripts/main.gd`. Any of these skips
 For screenshots that show only Open Fire's own work, use a generated map (`--map=random:12`) and a fresh `--data`
 folder, leave the graphics on Open Fire, and move `media/icons` aside so the fleet lists show our own vehicle renders.
 
+## Normal-game performance gate
+
+Run the rendered benchmark with the player's locally imported Original graphics and audio:
+
+```powershell
+Godot --path . --rendering-method gl_compatibility -s tests\game_fullgame_profile.gd -- --players=2
+```
+
+Repeat with `--players=1` for Training and `--players=4` for a four-player host workload. `--baseline` selects the
+pre-optimization collision classifier/no collision bitset; the default uses the current classifier/bitset.
+Both retain 16-tile terrain blocks and use seed23, a normal Medium generated map, Original graphics,
+1920x1080 window, full-resolution game viewport, 2x MSAA, Compatibility renderer and 60Hz physics. Terrain batching
+matches Quest's renderer policy, without starting OpenXR or accessing a headset.
+
+The fixture automates human seats using the existing normal-game AI. Damage, finite lives, spawning, flag rules,
+rendering and audio remain active; there are no immortal vehicles or reserve/resource top-ups. It measures 30 seconds
+after 15 seconds of warmup and prints JSON frame percentiles, average slowest-1% FPS, physics/render timings, active
+vehicle peak and captured Master audio continuity. The gate is p95 <=16.7ms, 1% low >=55FPS, >=95% of expected physics
+ticks, all expected seats deployed, >=90% audio duration, no >100ms silent gap and no capture-buffer discard.
+Networking correctness is tested separately by `quest_network_test.gd` and `multi_match_test.gd`.
+These are PC measurements, not proof of Quest hardware frame rate.
+
+`collision_optimization_test.gd` checks 30,720 collision-class combinations, 4,000 randomized footprint queries,
+destruction/bit-word boundaries and reusable puff lifetime/material reset.
+
+The 0.3.6 PC gate ran on a Ryzen 9 7950X / RTX 5090, with 15 seconds of warmup and 30 measured seconds per run.
+The viewport was 1920x936 inside the 1920x1080 window. The one-, two- and four-player fixtures use actual normal
+game rosters; four-player generation explicitly supplies the generator's `players` option.
+
+| Players | Baseline p95 / p99 / max (ms) | 0.3.6 p95 / p99 / max (ms) | Baseline / 0.3.6 1% low (FPS) |
+| --- | --- | --- | --- |
+| 1 | 2.217 / 2.660 / 10.492 | 2.217 / 2.654 / 9.749 | 338.96 / 342.33 |
+| 2 | 2.295 / 2.790 / 7.429 | 2.298 / 2.790 / 7.351 | 329.54 / 330.04 |
+| 4 | 3.284 / 3.703 / 10.130 | 3.216 / 3.628 / 10.206 | 228.52 / 232.94 |
+
+All six Original/audio runs passed, with 1800-1801 physics ticks, zero discarded audio frames and no silent gaps.
+The focused collision test's identical 80,000 queries took 954.204ms with the old classifier and 460.474ms with
+the numeric classifier/broad phase. This is a hot-path improvement, not evidence of a large overall FPS increase.
+Four-tile terrain batching was rejected: it increased draw calls and rendering cost. Normal play retains the
+original 16-tile batches, full resolution and 2x MSAA. These measurements do not establish headset performance.
+
 ## Tests
 
 Tests run headless, one script each:

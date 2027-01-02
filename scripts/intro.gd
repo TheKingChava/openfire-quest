@@ -1,8 +1,7 @@
 ## The original's opening, between the launcher and the title: the makers' logos and the title film, from the player's
 ## own copy (`GamePaths.media()`/intro/, written by `OriginalImport`). Order, fades and times are its title script's
-## (RFire.bin `0x451C40`: a handler, a file, then hold, fade in and fade out in milliseconds). As there, any key or
-## a left click (here a pad button too) skips all of it. A part this copy lacks is left out; Configure → Startup turns
-## the whole intro off.
+## (RFire.bin `0x451C40`: a handler, a file, then hold, fade in and fade out in milliseconds). Any button skips it.
+## A part this copy lacks is left out; on desktop Configure → Startup can turn the whole intro off.
 class_name Intro
 extends CanvasLayer
 
@@ -23,8 +22,7 @@ const PARTS := [
 const LEAD := 0.5
 ## Longest step a fade takes at once, so a slow frame (the window growing) doesn't swallow it.
 const MAX_STEP := 0.1
-## Keys that only modify another (Alt+Enter, a screenshot's Cmd+Shift): they don't skip.
-const MODIFIERS := [KEY_ALT, KEY_META, KEY_CTRL, KEY_SHIFT]
+const AXIS_THRESHOLD := 0.3
 
 enum Phase { LEAD_IN, FADE_IN, HOLD, FADE_OUT }
 
@@ -38,6 +36,7 @@ var _stage := ColorRect.new()
 var _still := TextureRect.new()
 var _film := FilmRect.new()
 var _mouse := Input.MOUSE_MODE_VISIBLE
+var _controllers: Array[XRController3D] = []
 
 
 static func dir() -> String:
@@ -95,6 +94,14 @@ func _exit_tree() -> void:
 func _process(dt: float) -> void:
 	if _done:
 		return
+	for controller: XRController3D in _controllers:
+		if is_instance_valid(controller) and controller.get_is_active():
+			if controller.get_float("primary") > AXIS_THRESHOLD or controller.get_float("secondary") > AXIS_THRESHOLD \
+					or controller.get_float("table_grip") > AXIS_THRESHOLD \
+					or controller.get_vector2("drive").length() > AXIS_THRESHOLD \
+					or controller.get_vector2("aim").length() > AXIS_THRESHOLD:
+				_finish()
+				return
 	_time += minf(dt, MAX_STEP)
 	match _phase:
 		Phase.LEAD_IN:
@@ -148,14 +155,30 @@ func _next() -> void:
 		_stage.color = img.get_pixel(0, 0)  # GTI's logo is on white: the whole screen, not a 4:3 card
 
 
-func _unhandled_input(event: InputEvent) -> void:
+func watch_controllers(controllers: Array) -> void:
+	for controller: XRController3D in controllers:
+		if controller == null:
+			continue
+		_controllers.append(controller)
+		controller.button_pressed.connect(_on_controller_button)
+
+
+func _on_controller_button(_button: String) -> void:
+	_finish()
+
+
+func _input(event: InputEvent) -> void:
 	var skip := false
 	if event is InputEventKey:
-		skip = event.pressed and not event.echo and not event.keycode in MODIFIERS
+		skip = event.pressed
 	elif event is InputEventMouseButton:
-		skip = event.pressed and event.button_index == MOUSE_BUTTON_LEFT
+		skip = event.pressed
+	elif event is InputEventScreenTouch:
+		skip = event.pressed
 	elif event is InputEventJoypadButton:
 		skip = event.pressed
+	elif event is InputEventJoypadMotion:
+		skip = absf(event.axis_value) > AXIS_THRESHOLD
 	if skip and not _done:
 		get_viewport().set_input_as_handled()
 		_finish()

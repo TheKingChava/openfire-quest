@@ -65,8 +65,6 @@ var _next_id := 0
 var drone_hit: Callable
 ## Online client: shots are drawn from host snapshots, nothing is simulated.
 var remote := false
-var friendly_fire := true
-var nearby_vehicles: Callable
 ## How long a missile's model takes to blend from the launcher tube it left onto the shot's real path.
 const TUBE_BLEND_SEC := 0.2
 
@@ -130,7 +128,6 @@ func spawn(spec: Dictionary) -> void:
 		"missile": d.get("missile", false),
 		"trail": 0.0,
 		"shooter": spec.get("shooter"),
-		"shooter_name": str((spec["shooter"] as Vehicle).name) if spec.get("shooter") is Vehicle else "",
 		# A turret's missile leaves over its own tower: that cell never stops it.
 		"ignore_cell": spec.get("ignore_cell", Vector2i(-1, -1)),
 	}
@@ -166,7 +163,7 @@ func spawn(spec: Dictionary) -> void:
 		shot["gravity"] = GRENADE_GRAVITY
 		shot["life"] = 2.0 * vy / GRENADE_GRAVITY + 0.5
 		sfx.emit("THROW%d" % (randi() % 3 + 1), MapWorld.to_3d(origin.x, origin.z, origin.y))
-		_launch_fx(weapon, origin, dir, shot["team"], true, [], shot["shooter_name"])
+		_launch_fx(weapon, origin, dir, shot["team"], true)
 	else:
 		shot["carrier"] = spec.get("carrier_vel", Vector2.ZERO)
 		_update_velocity(shot)
@@ -174,7 +171,7 @@ func spawn(spec: Dictionary) -> void:
 		# and the turrets' Missle, the guns Cannon (`SoundMix.RECORDS`).
 		sfx.emit(("LARGEMISSILE" if weapon.begins_with("heliMissile") else "MISSILE") if shot["missile"] else "CANNON",
 			MapWorld.to_3d(origin.x, origin.z, origin.y))
-		_launch_fx(weapon, origin + _game_offset(shot), dir, shot["team"], true, shot.get("exhaust", []), shot["shooter_name"])
+		_launch_fx(weapon, origin + _game_offset(shot), dir, shot["team"], true, shot.get("exhaust", []))
 	shot["node"] = _make_visual(shot)
 	_shots.append(shot)
 
@@ -182,11 +179,11 @@ func spawn(spec: Dictionary) -> void:
 ## Firing effects at the muzzle (world units). `flash` false when the host already sent the flash over the network.
 ## `exhaust`: [rear point, outward direction] in Godot space where the launcher's back-blast comes out; without it
 ## the smoke puffs just behind the muzzle. The original's smoke hangs on the vehicle that fired (`OriginalFx.launch`).
-func _launch_fx(weapon: String, origin: Vector3, dir: Vector2, team: int, flash: bool, exhaust: Array = [], shooter_name: String = "") -> void:
+func _launch_fx(weapon: String, origin: Vector3, dir: Vector2, team: int, flash: bool, exhaust: Array = []) -> void:
 	var at := MapWorld.to_3d(origin.x, origin.z, origin.y)
 	if fx.original:
 		for v: Vehicle in vehicles:
-			if v.team == team and (friendly_fire or shooter_name == "" or str(v.name) == shooter_name):
+			if v.team == team:
 				fx.original.launch(weapon, v, at)
 	var back := Vector3(-dir.x, 0, dir.y) * 1.2  # behind the launcher, Godot space
 	var missile: bool = DEFS.get(weapon, {}).get("missile", false)
@@ -437,19 +434,15 @@ func _step(s: Dictionary, dt: float) -> bool:
 	# Helicopter air-to-ground missiles set off armed mines they pass low over.
 	if s["weapon"] == "heliMissile" and pos.y < 6.0:
 		var mi := mine_at(pos.x, pos.z, 1.0)
-		if mi >= 0 and _mines[mi]["arm"] <= 0.0 and not (truce and _mines[mi]["team"] >= 0 and _mines[mi]["team"] != s["team"]) \
-				and not (not friendly_fire and _mines[mi]["team"] == s["team"] and s["team"] >= 0):
+		if mi >= 0 and _mines[mi]["arm"] <= 0.0 and not (truce and _mines[mi]["team"] >= 0 and _mines[mi]["team"] != s["team"]):
 			detonate_mine(mi)
 			_explode(s, pos, Impact.GROUND)
 			return true
 
 	# Vehicles, and the wrecks of vehicles (the Destroyed Vehicle class has the same volume and absorbs rounds).
-	var candidates: Array = nearby_vehicles.call(from, pos) if nearby_vehicles.is_valid() else vehicles + wrecks
-	for v in candidates:
+	for v in vehicles + wrecks:
 		var veh := v as Vehicle
 		if veh == null or veh == s["shooter"] or veh.drowned:
-			continue
-		if not friendly_fire and s["team"] >= 0 and s["team"] == veh.team:
 			continue
 		var wreck := veh.is_destroyed()
 		if not wreck:
@@ -502,10 +495,10 @@ func _step(s: Dictionary, dt: float) -> bool:
 
 ## During a ceasefire a player's round can't damage the other side's structures.
 func _truce_spares(team: int, cell: Vector2i) -> bool:
-	if team < 0:
+	if not truce or team < 0:
 		return false
 	var owner := world.cell_owner(cell.x, cell.y)
-	return owner >= 0 and ((truce and owner != team) or (not friendly_fire and owner == team))
+	return owner >= 0 and owner != team
 
 
 ## What a round burst on, which picks its impact record (`sub_4347F0` → `off_453610`): 0 land, 1 water, 2 concrete
@@ -742,8 +735,6 @@ func _tick_mines(dt: float) -> void:
 				continue
 			if truce and m["team"] >= 0 and veh.team != m["team"]:
 				continue  # a team's mines wait for the ceasefire to end before going off under the enemy
-			if not friendly_fire and m["team"] >= 0 and veh.team == m["team"]:
-				continue
 			if Vector2(veh.x, veh.z).distance_to(m["pos"]) < MINE_TRIGGER + veh.radius:
 				detonate_mine(i)
 				break
@@ -788,8 +779,6 @@ func _tick_blasts(dt: float) -> void:
 					continue
 				if truce and team >= 0 and veh.team != team:
 					continue  # a team's blast spares the other side during a ceasefire
-				if not friendly_fire and team >= 0 and veh.team == team:
-					continue
 				if absf(veh.x - p.x) < half + veh.radius * 0.5 and absf(veh.z - p.y) < half + veh.radius * 0.5:
 					veh.take_damage(MINE_BLAST_DAMAGE_PER_TICK)
 					if veh.is_destroyed() and team >= 0 and veh.team != team:
@@ -837,11 +826,6 @@ func export_state() -> Dictionary:
 			# Just launched from a modelled launcher: its tube offset and back-blast, for the client's launch effects.
 			entry.append(_visual_offset(s))
 			entry.append(s.get("exhaust", []))
-		if not friendly_fire:
-			if entry.size() == 5:
-				entry.append(Vector3.ZERO)
-				entry.append([])
-			entry.append(s["shooter_name"])
 		shots.append(entry)
 	var mines: Array = []
 	for m in _mines:
@@ -867,8 +851,7 @@ func apply_state(state: Dictionary, dt: float) -> void:
 			_remote_trail[id] = 0.0
 			var v3: Vector3 = shot["vel"]
 			var flat := Vector2(v3.x, v3.z)
-			_launch_fx(shot["weapon"], shot["pos"] + _game_offset(shot), flat.normalized() if flat.length() > 0.01 else Vector2.UP,
-				shot["team"], false, exhaust, str(entry[7]) if entry.size() > 7 else "")
+			_launch_fx(shot["weapon"], shot["pos"] + _game_offset(shot), flat.normalized() if flat.length() > 0.01 else Vector2.UP, shot["team"], false, exhaust)
 		_place_visual(mi, shot)
 		if shot["missile"]:
 			_remote_trail[id] -= dt

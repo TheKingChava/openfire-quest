@@ -14,7 +14,7 @@ class_name OnlineMatch
 extends RefCounted
 
 const GAME := "openfire"
-const QUEST_PROTOCOL := 7
+const QUEST_PROTOCOL := 6
 
 
 static func valid_teams(teams: Array) -> bool:
@@ -81,8 +81,6 @@ static func payload(entry: Dictionary, map_bytes: PackedByteArray) -> Dictionary
 		"playerMode": str(entry.get("playerMode", "2player")), "level": int(entry.get("level", 0))}
 	out["players"] = int(entry.get("players", 2))
 	out["team_mode"] = bool(entry.get("team_mode", false))
-	if entry.has("war"):
-		out["war"] = entry["war"]
 	if not map_bytes.is_empty():
 		out["map"] = map_bytes
 		out["sha256"] = sha256(map_bytes)
@@ -97,10 +95,6 @@ static func entry_from(p: Dictionary) -> Dictionary:
 		"level": int(p.get("level", 0)), "path": ""}
 	entry["players"] = int(p.get("players", 2))
 	entry["team_mode"] = bool(p.get("team_mode", false))
-	if p.has("war"):
-		if not p["war"] is Dictionary:
-			return {}
-		entry["war"] = p["war"]
 	if not p.has("map"):
 		return entry
 	var bytes: PackedByteArray = p["map"]

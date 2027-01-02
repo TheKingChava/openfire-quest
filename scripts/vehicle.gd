@@ -171,7 +171,6 @@ var _fuel_warn := 0.0
 var drowned := false
 ## Other vehicles (and wrecks) this one cannot drive through; filled by the game each frame.
 var others: Array = []
-var nearby_bodies: Callable
 ## The depot this vehicle fills up at (`world.depots` entry, {} none), kept by the game (`Game._check_depots`).
 var depot := {}
 ## Online client: state comes from the host, the vehicle only animates.
@@ -515,8 +514,7 @@ var touched_wreck := false
 func _can_move_to(nx: float, nz: float) -> bool:
 	if kind == "helicopter":
 		return altitude >= HELI_CRUISE_ALTITUDE or not _footprint_blocked(nx, nz, "tank", false)
-	var candidates: Array = nearby_bodies.call(nx, nz, radius) if nearby_bodies.is_valid() else others
-	for o in candidates:
+	for o in others:
 		var v := o as Vehicle
 		if v == null or v == self or v.is_airborne():
 			continue
