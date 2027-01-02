@@ -30,7 +30,8 @@ sounds, music and films must come from your own copy.
 
 ### Private War test
 
-Choose **New game → War**. Solo and online support20v20/small,35v35/medium,40v40/large and50v50/War-sized maps.
+On Quest, choose **War** on the mission screen's bottom strip. On desktop, choose **New game → War**.
+Solo and online support20v20/small,35v35/medium,40v40/large and50v50/War-sized maps.
 The host starts online matches with up to four humans, freely choosing either team; bots fill both armies.
 Point and trigger to select an available team spawn, then a vehicle. There are ten exclusive points per team,
 each with a five-second cooldown. The shared finite fleet is three times the selected team size, evenly split
@@ -41,8 +42,25 @@ the enemy fleet and destroying its last deployed unit. The private APK updates t
 clearing imported data or saves. It is not available through the public in-app updater.
 All online participants need the same private build.
 
-Full-roster desktop simulation showed substantial CPU cost at the larger presets. These are not Quest frame-rate
-measurements; headset performance must be checked before treating this private test as ready for regular play.
+Run `godot --headless --path . --script res://tests/war_profile.gd` to profile all four presets; pass `-- 3 --detail`
+for50v50 subsystem timings. The benchmark uses seed23, preplaces the full roster, simulates30 seconds at60Hz,
+and measures full-count ticks after a two-second warmup. Fog is off and ceasefire keeps combatants alive;
+it measures simulation and view updates, not rendering or total headset frame time.
+
+On a Ryzen9 7950X, identical original0.3.4 versus optimized workloads measured the following milliseconds.
+All four cumulative snapshot traces matched exactly; combatant counts, simulation rate and gameplay were unchanged.
+
+| Preset | Original p50 / p95 / max | Optimized p50 / p95 / max |
+| --- | --- | --- |
+|20v20|4.87 /5.80 /15.02|3.86 /4.77 /14.16|
+|35v35|13.68 /21.53 /27.49|7.40 /8.74 /10.37|
+|40v40|10.00 /15.10 /20.21|7.00 /8.91 /10.29|
+|50v50|10.49 /13.39 /16.40|7.60 /9.82 /16.40|
+
+These are single-run desktop measurements, subject to scheduling noise, not Quest frame-rate results.
+The40v40 run retained80 live units for755 measured ticks; the other presets retained their full rosters for1680.
+The50v50 peak did not improve. Rendering, fog, longer battles and networking add cost, so headset performance
+must be checked before treating this private test as ready for regular play.
 
 The diagram and the tables below come from the same controller bindings used in the in-game Controls screen.
 

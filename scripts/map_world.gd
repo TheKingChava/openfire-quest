@@ -64,6 +64,7 @@ func load_rfm(map: RfmMap) -> void:
 	_forget_polygons()
 	rfm = map
 	tiles = map.tiles.duplicate()
+	_rect_solids.clear()
 	bunkers = []
 	flag_buildings = []
 	for i in map.sides():
@@ -109,6 +110,7 @@ func load_rfm(map: RfmMap) -> void:
 ## which shape and volumes) are answered once per tile byte from tiles.json and volumes.json and then read from arrays,
 ## instead of going through the tile's Dictionary and string matches each time. The cells' volumes in world space are
 ## kept per cell too (`_cell_polygons`), until the cell's stage changes.
+enum _Solid { NONE, STRUCT, GATE, PALM, BUSH, ROCK, TENT }
 const _SOLID_NAMES: Array[String] = ["", "struct", "gate", "palm", "bush", "rock", "tent"]
 static var _solid_of := PackedByteArray()  # tile → index in _SOLID_NAMES (standing)
 static var _owner_of := PackedInt32Array()  # tile → owning team, −1 for none
@@ -464,20 +466,21 @@ func cell_owner(col: int, row: int) -> int:
 
 ## Whether a ground vehicle of `kind` (team `team`) is stopped by this cell. `crushing`: moving forward fast.
 func cell_blocks(col: int, row: int, kind: String, team: int, crushing: bool) -> bool:
-	match solid_class(col, row):
-		"":
-			return false
-		"struct":
+	if col < 0 or row < 0 or col >= COLS or row >= ROWS:
+		return false
+	var i := row * COLS + col
+	if stage[i] == Stage.DESTROYED:
+		return false
+	match _solid_of[tiles[i]]:
+		_Solid.STRUCT, _Solid.PALM:
 			return true
-		"gate":
+		_Solid.GATE:
 			return cell_owner(col, row) != team
-		"palm":
-			return true
-		"bush":
+		_Solid.BUSH:
 			return kind == "jeep" or not crushing  # `sub_4028C0`
-		"tent":
+		_Solid.TENT:
 			return not crushing  # `sub_402CD0`: crushed by the jeep too
-		"rock":
+		_Solid.ROCK:
 			return kind == "jeep"
 	return false
 
@@ -637,6 +640,8 @@ func rect_blocker(x: float, z: float, heading: float, front: float, back: float,
 	var ext := Vector2(absf(f.x) * half_len + absf(r.x) * side, absf(f.y) * half_len + absf(r.y) * side)
 	var lo := cell_at(c.x - ext.x, c.y + ext.y)
 	var hi := cell_at(c.x + ext.x, c.y - ext.y)
+	if not _rect_solids.is_empty() and not _rect_has_solids(lo.x - 1, lo.y - 1, hi.x + 1, hi.y + 1):
+		return Vector2i(-1, -1)
 	var corners := _rect_corners(c, f, r, half_len, side)
 	var own := cell_at(x, z)
 	var first := Vector2i(-1, -1)
@@ -655,6 +660,63 @@ func rect_blocker(x: float, z: float, heading: float, front: float, back: float,
 					first_rank = rank
 					break
 	return first
+
+
+const RECT_WORDS := (COLS + 31) / 32
+var _rect_solids := PackedInt64Array()
+
+
+## Conservative War broad phase only; kind, ownership, crushing and exact polygons still use the normal test.
+func cache_rect_solids() -> void:
+	_rect_solids.resize(ROWS * RECT_WORDS)
+	_rect_solids.fill(0)
+	for row in ROWS:
+		for col in COLS:
+			_set_rect_solid(col, row)
+
+
+func _set_rect_solid(col: int, row: int) -> void:
+	var index := row * COLS + col
+	var word := row * RECT_WORDS + (col >> 5)
+	var bit := 1 << (col & 31)
+	if stage[index] != Stage.DESTROYED and _solid_of[tiles[index]] != _Solid.NONE:
+		_rect_solids[word] |= bit
+	else:
+		_rect_solids[word] &= ~bit
+
+
+func _rect_has_solids(left: int, top: int, right: int, bottom: int) -> bool:
+	left = maxi(left, 0)
+	top = maxi(top, 0)
+	right = mini(right, COLS - 1)
+	bottom = mini(bottom, ROWS - 1)
+	if left > right or top > bottom:
+		return false
+	var first := left >> 5
+	var last := right >> 5
+	var first_bit := left & 31
+	var last_bit := right & 31
+	var row := top
+	if first == last:
+		var mask := ((1 << (last_bit - first_bit + 1)) - 1) << first_bit
+		while row <= bottom:
+			if _rect_solids[row * RECT_WORDS + first] & mask:
+				return true
+			row += 1
+		return false
+	var first_mask := ((1 << (32 - first_bit)) - 1) << first_bit
+	var last_mask := (1 << (last_bit + 1)) - 1
+	while row <= bottom:
+		var base := row * RECT_WORDS
+		if (_rect_solids[base + first] & first_mask) or (_rect_solids[base + last] & last_mask):
+			return true
+		var word := first + 1
+		while word < last:
+			if _rect_solids[base + word]:
+				return true
+			word += 1
+		row += 1
+	return false
 
 
 ## What of a cell a foot soldier's box (`Troops.man_box`, world x, z, as high as `top` px) meets, as the original's move
@@ -728,7 +790,7 @@ func tick_gates() -> void:
 		if _gates_shut[cell] <= 0:
 			_gates_shut.erase(cell)
 			gates_open.erase(cell)
-const _GATE := 2  # "gate" in `_SOLID_NAMES`
+const _GATE := _Solid.GATE
 ## An open gate's leaves are where `sub_418F70` has slid them fully apart (15 px each way): Open Fire's gate logic opens
 ## and shuts at once, so the slide is not followed, and the leaves stay apart for a man until the gate object is gone.
 const GATE_LEAF_OPEN_PX := 15.0
@@ -1031,6 +1093,8 @@ func damage_cell(col: int, row: int, weapon_class: String) -> bool:
 func _set_stage(col: int, row: int, s: int) -> void:
 	var record := _plays_wall_record(col, row, s)  # before the signal: the game's handler forgets a crush (`took_crush`)
 	stage[idx(col, row)] = s
+	if not _rect_solids.is_empty():
+		_set_rect_solid(col, row)
 	cell_changed.emit(col, row)
 	if record:
 		_records.append([_tick + RECORD_WAIT_TICKS, col, row])

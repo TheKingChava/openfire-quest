@@ -17,6 +17,7 @@ static var _sphere: Mesh
 var _quiet := false
 static var _cube: BoxMesh
 static var _tongue: Mesh
+var _puff_cache: Array[MeshInstance3D] = []
 
 
 ## Lumpy low-poly ball (the rocks' and bushes' blob), radius 0.5: fire, smoke, clods.
@@ -101,29 +102,43 @@ func _solid_mat(color: Color) -> StandardMaterial3D:
 	return m
 
 
-func _blob(at: Vector3, size: float, color: Color, life: float, grow: float, rise: float, unshaded := false, mesh: Mesh = null, drift := Vector3.ZERO) -> void:
-	var mi := MeshInstance3D.new()
+func _blob(at: Vector3, size: float, color: Color, life: float, grow: float, rise: float, unshaded := false, mesh: Mesh = null, drift := Vector3.ZERO, reuse := false) -> void:
+	var mi: MeshInstance3D = _puff_cache.pop_back() if reuse and not _puff_cache.is_empty() else MeshInstance3D.new()
 	mi.mesh = mesh if mesh else _sphere_mesh()
-	var mat := _mat(color, unshaded)
+	var mat := mi.material_override as StandardMaterial3D
+	if mat == null:
+		mat = _mat(color, unshaded)
+	else:
+		mat.albedo_color = color
 	mi.material_override = mat
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.position = at
 	mi.scale = Vector3.ONE * size
 	mi.rotation = Vector3(randf() * TAU, randf() * TAU, 0)
-	add_child(mi)
+	if mi.get_parent() == null:
+		add_child(mi)
+	mi.visible = true
 	var tw := create_tween().set_parallel(true)
 	tw.tween_property(mi, "scale", Vector3.ONE * size * grow, life).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
 	var move := tw.tween_property(mi, "position", at + Vector3(0, rise, 0) + drift, life)
 	if drift != Vector3.ZERO:
 		move.set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)  # blown out fast, then hanging
 	tw.tween_property(mat, "albedo_color:a", 0.0, life).set_ease(Tween.EASE_IN)
-	tw.chain().tween_callback(mi.queue_free)
+	if reuse:
+		tw.chain().tween_callback(_cache_puff.bind(mi))
+	else:
+		tw.chain().tween_callback(mi.queue_free)
+
+
+func _cache_puff(mi: MeshInstance3D) -> void:
+	mi.visible = false
+	_puff_cache.append(mi)
 
 
 func puff(at: Vector3, size: float, color: Color, life: float) -> void:
 	if original:
 		return
-	_blob(at, size, color, life, 2.2, 0.4)
+	_blob(at, size, color, life, 2.2, 0.4, false, null, Vector3.ZERO, true)
 
 
 ## A missile's back-blast: a hot flash at the launcher's rear and smoke blowing out backwards along `back`.

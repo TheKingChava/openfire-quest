@@ -175,6 +175,11 @@ func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
 		var parts := a.trim_prefix("--").split("=", true, 1)
 		_args[parts[0]] = parts[1] if parts.size() > 1 else "true"
+	if OS.has_feature("quest") and OS.has_feature("debug") and FileAccess.file_exists("user://war_profile_request"):
+		RenderingServer.set_render_loop_enabled(false)
+		var profiler := preload("res://scripts/war_profiler.gd").new()
+		get_tree().quit(await profiler.run(get_tree()))
+		return
 	if OS.has_feature("quest"):
 		var tabletop := QuestTabletop.new()
 		tabletop.name = "QuestTabletop"
@@ -1548,10 +1553,11 @@ func _choose_map(mode: int) -> void:
 			_plate(bar, "Back", back if _lobby.between_rounds else _show_online, "Back · online")
 		else:
 			if mode == Game.Mode.SOLO:
-				_plate(bar, "Switch to vs computer", func() -> void: _choose_map(Game.Mode.VS_CPU), "Switch to vs computer · choose a two-player map and skill")
+				_plate(bar, "Switch to vs computer", func() -> void: _choose_map(Game.Mode.VS_CPU), "Switch to vs computer · choose a two-player map and skill").size_flags_stretch_ratio = 1.5
 			elif mode == Game.Mode.VS_CPU:
-				_plate(bar, "Switch to training", func() -> void: _choose_map(Game.Mode.SOLO), "Switch to training · return to solo maps")
+				_plate(bar, "Switch to training", func() -> void: _choose_map(Game.Mode.SOLO), "Switch to training · return to solo maps").size_flags_stretch_ratio = 1.5
 			_plate(bar, "Online", _show_online, "Online · host or join another Quest")
+			_plate(bar, "War", _show_war, "War · two armies, generated maps, solo or up to four humans online")
 		if _quest_update and not _quest_update.release.is_empty() and not host:
 			_plate(bar, "Update", _show_quest_update, "Update · Open Fire %s is out" % _quest_update.release["version"])
 	var go := _plate(bar, ("Use map" if _lobby.between_rounds else "Host game") if host else "Start", func() -> void:

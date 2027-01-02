@@ -1241,7 +1241,8 @@ func _return_to_pool(seat: Seat) -> void:
 ## there filling goes on filling it until it drives off. Stopped anywhere else, the record is dropped.
 func _check_depots(seat: Seat, dt: float) -> void:
 	var v := seat.vehicle
-	for d in world.depots:
+	var candidates: Array = war.nearby_depots(Vector2(v.x, v.z)) if war else world.depots
+	for d in candidates:
 		var cell: Vector2i = d["cell"]
 		if world.cell_stage(cell.x, cell.y) != MapWorld.Stage.DESTROYED and _on_depot_pad(v, cell):
 			v.depot = d

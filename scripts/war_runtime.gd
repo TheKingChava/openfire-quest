@@ -13,6 +13,7 @@ var space := {}
 var space_cells := {}
 var space_order := {}
 var max_radius := 0.0
+var depot_space := {}
 
 
 func configure(p_game: Game, config: Dictionary) -> bool:
@@ -44,6 +45,19 @@ func configure(p_game: Game, config: Dictionary) -> bool:
 
 
 func setup() -> void:
+	game.world.cache_rect_solids()
+	for depot: Dictionary in game.world.depots:
+		var cell: Vector2i = depot["cell"]
+		var center := game.world.cell_center(cell.x, cell.y)
+		var radius := 2.0 + Game.DEPOT_REACH + 1.9
+		var lo := Vector2i(floori((center.x - radius) / SPATIAL_CELL), floori((center.y - radius) / SPATIAL_CELL))
+		var hi := Vector2i(floori((center.x + radius) / SPATIAL_CELL), floori((center.y + radius) / SPATIAL_CELL))
+		for row in range(lo.y, hi.y + 1):
+			for col in range(lo.x, hi.x + 1):
+				var bucket := Vector2i(col, row)
+				if not depot_space.has(bucket):
+					depot_space[bucket] = []
+				(depot_space[bucket] as Array).append(depot)
 	for i in rules.roster.size():
 		var member := rules.roster[i]
 		var seat := Game.Seat.new()
@@ -146,7 +160,12 @@ func tick() -> void:
 				continue
 			point["unit"] = -1
 	for picker: WarSpawnPicker in pickers.values():
-		picker.refresh()
+		if picker.is_visible_in_tree():
+			picker.refresh()
+
+
+func nearby_depots(at: Vector2) -> Array:
+	return depot_space.get(Vector2i(floori(at.x / SPATIAL_CELL), floori(at.y / SPATIAL_CELL)), [])
 
 
 func cell_changed(cell: Vector2i) -> void:
@@ -255,7 +274,8 @@ func apply_snapshot(data: Dictionary) -> void:
 		if point >= 0:
 			seat.pad = layout["spawns"][seat.team][point]
 	for picker: WarSpawnPicker in pickers.values():
-		picker.refresh()
+		if picker.is_visible_in_tree():
+			picker.refresh()
 
 
 func build_navigation() -> void:
